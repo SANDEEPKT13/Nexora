@@ -7,13 +7,20 @@ import {
   getRoomMessagesRequest,
   getRoomRequest,
 } from '../api/rooms.js';
+import {
+  downloadAuthorizedFile,
+  listRoomFilesRequest,
+  uploadSharedFileRequest,
+} from '../api/files.js';
 import { createRoomSocket } from '../socket/socketClient.js';
 import { buildInviteUrl } from '../utils/inviteCode.js';
+import { formatBytes } from '../utils/formatBytes.js';
 import { useLocalMedia } from '../hooks/useLocalMedia.js';
 import { useWebRTC } from '../hooks/useWebRTC.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { VideoTile } from '../components/VideoTile.jsx';
 import { PreJoinLobby } from '../components/PreJoinLobby.jsx';
+import { FilesAndPrepPanel } from '../components/FilesAndPrepPanel.jsx';
 
 const ROOM_STATUS_BADGE = {
   waiting: { tone: 'checking', label: 'Waiting' },
@@ -76,6 +83,13 @@ export function InterviewRoomPage() {
   const [sending, setSending] = useState(false);
   const [chatError, setChatError] = useState('');
 
+  // Module 5 — Shared files, active resume & chat attachment state
+  const [sharedFiles, setSharedFiles] = useState([]);
+  const [activeResume, setActiveResume] = useState(null);
+  const [chatUploading, setChatUploading] = useState(false);
+  const [chatUploadProgress, setChatUploadProgress] = useState(0);
+  const [chatDragActive, setChatDragActive] = useState(false);
+
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [ending, setEnding] = useState(false);
   const [endConfirmOpen, setEndConfirmOpen] = useState(false);
@@ -85,6 +99,7 @@ export function InterviewRoomPage() {
   const typingTimeoutRef = useRef(null);
   const isTypingRef = useRef(false);
   const messagesEndRef = useRef(null);
+  const chatFileInputRef = useRef(null);
 
   const localMedia = useLocalMedia();
   const isCompleted = room?.status === 'completed';
@@ -111,12 +126,15 @@ export function InterviewRoomPage() {
   }, [webrtc, localMedia]);
 
   const syncRoomAndHistory = useCallback(async () => {
-    const [roomData, messagesData] = await Promise.all([
+    const [roomData, messagesData, filesData] = await Promise.all([
       getRoomRequest(roomId),
       getRoomMessagesRequest(roomId, 100),
+      listRoomFilesRequest(roomId),
     ]);
     setRoom(roomData.room);
     setMessages(messagesData.messages || []);
+    setSharedFiles(filesData.files || []);
+    setActiveResume(filesData.activeResume || null);
     if (roomData.room?.status === 'completed') {
       setHasEnteredRoom(true);
     }
@@ -253,6 +271,45 @@ export function InterviewRoomPage() {
       setPeerTyping(payload.isTyping ? payload : null);
     };
 
+    const handleFileShared = (payload) => {
+      if (payload?.roomId !== room.id || !payload.file) return;
+      setSharedFiles((prev) =>
+        prev.some((f) => f.id === payload.file.id) ? prev : [payload.file, ...prev]
+      );
+    };
+
+    const handleResumeUpdated = (payload) => {
+      if (payload?.roomId !== room.id) return;
+      setActiveResume(payload.activeResume || null);
+      setRoom((prev) =>
+        prev
+          ? { ...prev, activeResumeFileId: payload.activeResume?.id || null }
+          : prev
+      );
+    };
+
+    const handleFileDeleted = (payload) => {
+      if (payload?.roomId !== room.id || !payload.fileId) return;
+      if (payload.purpose === 'resume') {
+        setActiveResume((prev) => (prev?.id === payload.fileId ? null : prev));
+        setRoom((prev) =>
+          prev && prev.activeResumeFileId === payload.fileId
+            ? { ...prev, activeResumeFileId: null }
+            : prev
+        );
+      } else {
+        setSharedFiles((prev) => prev.filter((f) => f.id !== payload.fileId));
+      }
+      setMessages((prev) =>
+        prev.map((msg) => (msg.fileId === payload.fileId ? { ...msg, file: null } : msg))
+      );
+    };
+
+    const handlePreparationUpdated = (payload) => {
+      if (payload?.roomId !== room.id || !payload.preparation) return;
+      setRoom((prev) => (prev ? { ...prev, preparation: payload.preparation } : prev));
+    };
+
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
     socket.io.on('reconnect_attempt', handleReconnectAttempt);
@@ -262,6 +319,10 @@ export function InterviewRoomPage() {
     socket.on('room:ended', handleRoomEnded);
     socket.on('chat:message', handleChatMessage);
     socket.on('chat:typing', handleTyping);
+    socket.on('file:shared', handleFileShared);
+    socket.on('file:resume-updated', handleResumeUpdated);
+    socket.on('file:deleted', handleFileDeleted);
+    socket.on('room:preparation-updated', handlePreparationUpdated);
 
     setSocketState('connecting');
     socket.connect();
@@ -278,6 +339,10 @@ export function InterviewRoomPage() {
       socket.off('room:ended', handleRoomEnded);
       socket.off('chat:message', handleChatMessage);
       socket.off('chat:typing', handleTyping);
+      socket.off('file:shared', handleFileShared);
+      socket.off('file:resume-updated', handleResumeUpdated);
+      socket.off('file:deleted', handleFileDeleted);
+      socket.off('room:preparation-updated', handlePreparationUpdated);
       socket.disconnect();
       socketRef.current = null;
       setSocketInstance(null);
@@ -409,6 +474,52 @@ export function InterviewRoomPage() {
       setActionError(err.normalized?.message || 'Failed to end interview.');
     } finally {
       setEnding(false);
+    }
+  };
+
+  const mergeUploadedFileAndMessage = (file, message) => {
+    if (file) {
+      setSharedFiles((prev) => (prev.some((f) => f.id === file.id) ? prev : [file, ...prev]));
+    }
+    if (message) {
+      setMessages((prev) => (prev.some((m) => m.id === message.id) ? prev : [...prev, message]));
+    }
+  };
+
+  const handleChatFileUpload = async (file) => {
+    if (!file || isCompleted || !room) return;
+    setChatError('');
+    setChatUploading(true);
+    setChatUploadProgress(0);
+    try {
+      const data = await uploadSharedFileRequest(room.id, file, setChatUploadProgress);
+      mergeUploadedFileAndMessage(data.file, data.message);
+    } catch (err) {
+      setChatError(err.normalized?.message || 'File upload failed.');
+    } finally {
+      setChatUploading(false);
+      setChatUploadProgress(0);
+      if (chatFileInputRef.current) chatFileInputRef.current.value = '';
+    }
+  };
+
+  const handleChatDrop = (event) => {
+    event.preventDefault();
+    setChatDragActive(false);
+    if (isCompleted) return;
+    const [dropped] = Array.from(event.dataTransfer?.files || []);
+    if (dropped) {
+      handleChatFileUpload(dropped);
+    }
+  };
+
+  const handleMessageFileDownload = async (fileMeta) => {
+    if (!fileMeta) return;
+    setChatError('');
+    try {
+      await downloadAuthorizedFile(room.id, fileMeta.id, fileMeta.originalName);
+    } catch (err) {
+      setChatError(err.normalized?.message || 'Failed to download file.');
     }
   };
 
@@ -676,6 +787,35 @@ export function InterviewRoomPage() {
               </>
             )}
 
+            {/* Module 5 — Resume, Prep Context & Shared Files */}
+            <FilesAndPrepPanel
+              room={room}
+              user={user}
+              files={sharedFiles}
+              activeResume={activeResume}
+              isCompleted={isCompleted}
+              onFileUploaded={mergeUploadedFileAndMessage}
+              onResumeUpdated={(resume) => {
+                setActiveResume(resume);
+                setRoom((prev) =>
+                  prev ? { ...prev, activeResumeFileId: resume?.id || null } : prev
+                );
+              }}
+              onFileDeleted={(fileId, purpose) => {
+                if (purpose === 'resume') {
+                  setActiveResume((prev) => (prev?.id === fileId ? null : prev));
+                } else {
+                  setSharedFiles((prev) => prev.filter((f) => f.id !== fileId));
+                }
+                setMessages((prev) =>
+                  prev.map((m) => (m.fileId === fileId ? { ...m, file: null } : m))
+                );
+              }}
+              onPreparationUpdated={(preparation) => {
+                setRoom((prev) => (prev ? { ...prev, preparation } : prev));
+              }}
+            />
+
             {/* AI Copilot Placeholder (role-aware) */}
             {isInterviewer ? (
               <div className="rounded-2xl border border-sky-500/25 bg-sky-950/20 p-5">
@@ -709,12 +849,28 @@ export function InterviewRoomPage() {
           </div>
 
           {/* Right: Real-Time Chat Panel (works before, during, and after the call) */}
-          <aside className="flex h-[540px] flex-col rounded-2xl border border-slate-800 bg-slate-900/80 lg:col-span-4 lg:h-[600px]">
+          <aside
+            onDragOver={(e) => {
+              e.preventDefault();
+              if (!isCompleted) setChatDragActive(true);
+            }}
+            onDragLeave={() => setChatDragActive(false)}
+            onDrop={handleChatDrop}
+            className={`relative flex h-[540px] flex-col rounded-2xl border bg-slate-900/80 transition lg:col-span-4 lg:h-[680px] ${
+              chatDragActive ? 'border-sky-400 ring-2 ring-sky-500/30' : 'border-slate-800'
+            }`}
+          >
+            {chatDragActive ? (
+              <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center rounded-2xl bg-slate-950/80 text-sm font-medium text-sky-300">
+                Drop file to share in chat
+              </div>
+            ) : null}
+
             <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
               <div>
                 <h2 className="text-sm font-semibold text-white">Room Chat</h2>
                 <p className="text-[11px] text-slate-400">
-                  {room.participantCount}/2 participants · Persisted in MongoDB
+                  {room.participantCount}/2 participants · Drag files to share
                 </p>
               </div>
             </div>
@@ -727,6 +883,7 @@ export function InterviewRoomPage() {
               ) : (
                 messages.map((msg) => {
                   const isMine = msg.senderId === user?.id;
+                  const isFileMsg = msg.messageType === 'file';
                   return (
                     <div
                       key={msg.id}
@@ -739,15 +896,44 @@ export function InterviewRoomPage() {
                         <span className="capitalize text-slate-500">{msg.senderRole}</span>
                         <span>{formatMessageTime(msg.createdAt)}</span>
                       </div>
-                      <div
-                        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm ${
-                          isMine
-                            ? 'bg-sky-500 text-slate-950'
-                            : 'border border-slate-700/80 bg-slate-950/70 text-slate-100'
-                        }`}
-                      >
-                        {msg.content}
-                      </div>
+
+                      {isFileMsg ? (
+                        <div className="w-[88%] rounded-xl border border-slate-700/80 bg-slate-950/80 p-3 text-xs">
+                          {msg.file ? (
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate font-medium text-white">
+                                  {msg.file.originalName}
+                                </p>
+                                <p className="mt-0.5 text-[11px] text-slate-400">
+                                  {formatBytes(msg.file.sizeBytes)} · Shared file
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                onClick={() => handleMessageFileDownload(msg.file)}
+                                className="shrink-0 cursor-pointer rounded-md bg-sky-500 px-2.5 py-1 text-[11px] font-semibold text-slate-950 transition hover:bg-sky-400"
+                              >
+                                Download
+                              </button>
+                            </div>
+                          ) : (
+                            <p className="italic text-slate-500">
+                              {msg.content} (file removed)
+                            </p>
+                          )}
+                        </div>
+                      ) : (
+                        <div
+                          className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm ${
+                            isMine
+                              ? 'bg-sky-500 text-slate-950'
+                              : 'border border-slate-700/80 bg-slate-950/70 text-slate-100'
+                          }`}
+                        >
+                          {msg.content}
+                        </div>
+                      )}
                     </div>
                   );
                 })
@@ -764,7 +950,37 @@ export function InterviewRoomPage() {
 
             <form onSubmit={handleSendMessage} className="border-t border-slate-800 p-3.5">
               {chatError ? <p className="mb-2 text-xs text-rose-300">{chatError}</p> : null}
+              {chatUploading ? (
+                <div className="mb-2">
+                  <div className="mb-1 flex justify-between text-[11px] text-sky-300">
+                    <span>Uploading attachment...</span>
+                    <span>{chatUploadProgress}%</span>
+                  </div>
+                  <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
+                    <div
+                      className="h-full bg-sky-400 transition-all"
+                      style={{ width: `${chatUploadProgress}%` }}
+                    />
+                  </div>
+                </div>
+              ) : null}
               <div className="flex gap-2">
+                <input
+                  ref={chatFileInputRef}
+                  type="file"
+                  accept=".pdf,.docx,.txt,.png,.jpg,.jpeg"
+                  className="hidden"
+                  onChange={(e) => handleChatFileUpload(e.target.files?.[0])}
+                />
+                <button
+                  type="button"
+                  title="Attach file (PDF, DOCX, TXT, PNG, JPEG)"
+                  onClick={() => chatFileInputRef.current?.click()}
+                  disabled={isCompleted || chatUploading}
+                  className="cursor-pointer rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2 text-sm text-slate-300 transition hover:border-sky-400/60 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  +
+                </button>
                 <input
                   type="text"
                   value={draft}
