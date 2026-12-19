@@ -7,6 +7,8 @@ import { LandingPage } from './pages/LandingPage.jsx';
 import { LoginPage } from './pages/LoginPage.jsx';
 import { RegisterPage } from './pages/RegisterPage.jsx';
 import { DashboardPage } from './pages/DashboardPage.jsx';
+import { JoinRoomPage } from './pages/JoinRoomPage.jsx';
+import { InterviewRoomPage } from './pages/InterviewRoomPage.jsx';
 import { NotFoundPage } from './pages/NotFoundPage.jsx';
 
 export function App() {
@@ -48,6 +50,22 @@ export function App() {
             element={
               <ProtectedRoute>
                 <DashboardPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/join/:inviteCode"
+            element={
+              <ProtectedRoute>
+                <JoinRoomPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rooms/:roomId"
+            element={
+              <ProtectedRoute>
+                <InterviewRoomPage />
               </ProtectedRoute>
             }
           />

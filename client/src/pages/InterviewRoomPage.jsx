@@ -1,0 +1,672 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { Link, useNavigate, useParams } from 'react-router-dom';
+import { useAuth } from '../context/AuthContext.jsx';
+import { refreshSessionOnce } from '../api/client.js';
+import {
+  endInterviewRequest,
+  getRoomMessagesRequest,
+  getRoomRequest,
+} from '../api/rooms.js';
+import { createRoomSocket } from '../socket/socketClient.js';
+import { buildInviteUrl } from '../utils/inviteCode.js';
+import { StatusBadge } from '../components/StatusBadge.jsx';
+
+const ROOM_STATUS_BADGE = {
+  waiting: { tone: 'checking', label: 'Waiting' },
+  active: { tone: 'ok', label: 'Active' },
+  completed: { tone: 'degraded', label: 'Completed' },
+};
+
+const SOCKET_STATUS_BADGE = {
+  connecting: { tone: 'checking', label: 'Connecting' },
+  connected: { tone: 'ok', label: 'Live' },
+  reconnecting: { tone: 'degraded', label: 'Reconnecting' },
+  disconnected: { tone: 'offline', label: 'Disconnected' },
+};
+
+function makeClientMessageId() {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return crypto.randomUUID();
+  }
+  return `msg-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function formatMessageTime(isoDate) {
+  if (!isoDate) return '';
+  return new Date(isoDate).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function VideoSlot({ title, roleLabel, participant, isOnline, isSelf }) {
+  return (
+    <div className="relative flex aspect-video flex-col items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
+      <div className="absolute top-3 left-3 flex items-center gap-2">
+        <span className="rounded-full border border-slate-700 bg-slate-950/80 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
+          {roleLabel}
+          {isSelf ? ' (You)' : ''}
+        </span>
+      </div>
+
+      <div className="absolute top-3 right-3">
+        {participant ? (
+          <StatusBadge
+            tone={isOnline ? 'ok' : 'offline'}
+            label={isOnline ? 'Online' : 'Offline'}
+          />
+        ) : (
+          <StatusBadge tone="checking" label="Waiting" />
+        )}
+      </div>
+
+      <div className="flex h-16 w-16 items-center justify-center rounded-full border border-slate-700 bg-slate-950 text-xl font-semibold text-sky-300">
+        {participant?.name ? participant.name.charAt(0).toUpperCase() : '?'}
+      </div>
+      <p className="mt-3 text-sm font-semibold text-white">
+        {participant?.name || title}
+      </p>
+      <p className="mt-1 text-center text-xs text-slate-500">
+        Audio &amp; video placeholder — WebRTC ships in Module 4
+      </p>
+    </div>
+  );
+}
+
+export function InterviewRoomPage() {
+  const { roomId } = useParams();
+  const navigate = useNavigate();
+  const { user } = useAuth();
+
+  const [room, setRoom] = useState(null);
+  const [messages, setMessages] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+
+  const [socketState, setSocketState] = useState('connecting');
+  const [onlineUserIds, setOnlineUserIds] = useState([]);
+  const [peerTyping, setPeerTyping] = useState(null);
+
+  const [draft, setDraft] = useState('');
+  const [sending, setSending] = useState(false);
+  const [chatError, setChatError] = useState('');
+
+  const [copiedInvite, setCopiedInvite] = useState(false);
+  const [ending, setEnding] = useState(false);
+  const [endConfirmOpen, setEndConfirmOpen] = useState(false);
+  const [actionError, setActionError] = useState('');
+
+  const socketRef = useRef(null);
+  const typingTimeoutRef = useRef(null);
+  const isTypingRef = useRef(false);
+  const messagesEndRef = useRef(null);
+
+  const syncRoomAndHistory = useCallback(async () => {
+    const [roomData, messagesData] = await Promise.all([
+      getRoomRequest(roomId),
+      getRoomMessagesRequest(roomId, 100),
+    ]);
+    setRoom(roomData.room);
+    setMessages(messagesData.messages || []);
+  }, [roomId]);
+
+  useEffect(() => {
+    let mounted = true;
+    setLoading(true);
+    setLoadError('');
+
+    syncRoomAndHistory()
+      .catch((err) => {
+        if (mounted) {
+          setLoadError(
+            err.normalized?.message || 'Unable to load this interview room.'
+          );
+        }
+      })
+      .finally(() => {
+        if (mounted) {
+          setLoading(false);
+        }
+      });
+
+    return () => {
+      mounted = false;
+    };
+  }, [syncRoomAndHistory]);
+
+  // Establish and clean up the authenticated Socket.io connection for this room.
+  useEffect(() => {
+    if (!room?.id) return undefined;
+
+    const socket = createRoomSocket();
+    socketRef.current = socket;
+
+    const joinSocketRoom = () => {
+      socket.emit('room:join', { roomId: room.id }, (response) => {
+        if (response?.ok) {
+          setOnlineUserIds(response.onlineUserIds || []);
+          setRoom((prev) =>
+            prev && response.roomStatus
+              ? { ...prev, status: response.roomStatus }
+              : prev
+          );
+        } else if (response?.error?.message) {
+          setChatError(response.error.message);
+        }
+      });
+    };
+
+    const handleConnect = () => {
+      setSocketState('connected');
+      joinSocketRoom();
+      // Resync history on reconnection to catch messages sent while offline.
+      getRoomMessagesRequest(room.id, 100)
+        .then((data) => setMessages(data.messages || []))
+        .catch(() => {});
+    };
+
+    const handleDisconnect = () => {
+      setSocketState('disconnected');
+    };
+
+    const handleReconnectAttempt = () => {
+      setSocketState('reconnecting');
+    };
+
+    const handleConnectError = async (err) => {
+      setSocketState('disconnected');
+      if (err?.data?.code === 'TOKEN_EXPIRED') {
+        try {
+          await refreshSessionOnce();
+          socket.connect();
+        } catch {
+          setChatError('Session expired. Please sign in again.');
+        }
+      }
+    };
+
+    const handlePresenceUpdate = (payload) => {
+      if (payload?.roomId === room.id) {
+        setOnlineUserIds(payload.onlineUserIds || []);
+      }
+    };
+
+    const handleRoomUpdated = (payload) => {
+      if (payload?.roomId === room.id) {
+        setRoom((prev) =>
+          prev
+            ? {
+                ...prev,
+                status: payload.status ?? prev.status,
+                participants: payload.participants ?? prev.participants,
+                participantCount: payload.participantCount ?? prev.participantCount,
+              }
+            : prev
+        );
+      }
+    };
+
+    const handleRoomEnded = (payload) => {
+      if (payload?.roomId === room.id) {
+        setRoom((prev) =>
+          prev
+            ? { ...prev, status: 'completed', endedAt: payload.endedAt || new Date().toISOString() }
+            : prev
+        );
+        setPeerTyping(null);
+      }
+    };
+
+    const handleChatMessage = (message) => {
+      if (message?.roomId !== room.id) return;
+      setMessages((prev) => {
+        if (prev.some((item) => item.id === message.id)) return prev;
+        return [...prev, message];
+      });
+    };
+
+    const handleTyping = (payload) => {
+      if (payload?.roomId !== room.id || payload.userId === user?.id) return;
+      setPeerTyping(payload.isTyping ? payload : null);
+    };
+
+    socket.on('connect', handleConnect);
+    socket.on('disconnect', handleDisconnect);
+    socket.io.on('reconnect_attempt', handleReconnectAttempt);
+    socket.on('connect_error', handleConnectError);
+    socket.on('presence:update', handlePresenceUpdate);
+    socket.on('room:updated', handleRoomUpdated);
+    socket.on('room:ended', handleRoomEnded);
+    socket.on('chat:message', handleChatMessage);
+    socket.on('chat:typing', handleTyping);
+
+    setSocketState('connecting');
+    socket.connect();
+
+    return () => {
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      socket.emit('room:leave', { roomId: room.id });
+      socket.off('connect', handleConnect);
+      socket.off('disconnect', handleDisconnect);
+      socket.io.off('reconnect_attempt', handleReconnectAttempt);
+      socket.off('connect_error', handleConnectError);
+      socket.off('presence:update', handlePresenceUpdate);
+      socket.off('room:updated', handleRoomUpdated);
+      socket.off('room:ended', handleRoomEnded);
+      socket.off('chat:message', handleChatMessage);
+      socket.off('chat:typing', handleTyping);
+      socket.disconnect();
+      socketRef.current = null;
+    };
+  }, [room?.id, user?.id]);
+
+  // Keep chat pinned to the newest message.
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages.length, peerTyping]);
+
+  const participantsByRole = useMemo(() => {
+    const list = room?.participants || [];
+    return {
+      interviewer: list.find((p) => p.role === 'interviewer') || null,
+      candidate: list.find((p) => p.role === 'candidate') || null,
+    };
+  }, [room?.participants]);
+
+  const onlineSet = useMemo(() => new Set(onlineUserIds), [onlineUserIds]);
+
+  const emitTyping = (isTyping) => {
+    const socket = socketRef.current;
+    if (!socket || !socket.connected || !room || room.status === 'completed') return;
+    if (isTypingRef.current === isTyping) return;
+    isTypingRef.current = isTyping;
+    socket.emit('chat:typing', { roomId: room.id, isTyping });
+  };
+
+  const handleDraftChange = (event) => {
+    setDraft(event.target.value);
+    if (!event.target.value.trim()) {
+      emitTyping(false);
+      if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+      return;
+    }
+
+    emitTyping(true);
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+    typingTimeoutRef.current = setTimeout(() => {
+      emitTyping(false);
+    }, 1500);
+  };
+
+  const handleSendMessage = (event) => {
+    event.preventDefault();
+    setChatError('');
+
+    const content = draft.trim();
+    if (!content) return;
+
+    const socket = socketRef.current;
+    if (!socket || !socket.connected) {
+      setChatError('Disconnected from chat. Waiting to reconnect...');
+      return;
+    }
+
+    setSending(true);
+    emitTyping(false);
+    if (typingTimeoutRef.current) clearTimeout(typingTimeoutRef.current);
+
+    socket.emit(
+      'chat:send',
+      {
+        roomId: room.id,
+        content,
+        clientMessageId: makeClientMessageId(),
+      },
+      (response) => {
+        setSending(false);
+        if (response?.ok) {
+          setDraft('');
+        } else {
+          setChatError(response?.error?.message || 'Failed to send message.');
+        }
+      }
+    );
+  };
+
+  const handleCopyInvite = async () => {
+    if (!room?.inviteCode) return;
+    try {
+      await navigator.clipboard.writeText(buildInviteUrl(room.inviteCode));
+      setCopiedInvite(true);
+      setTimeout(() => setCopiedInvite(false), 2000);
+    } catch {
+      window.prompt('Copy invitation link:', buildInviteUrl(room.inviteCode));
+    }
+  };
+
+  const handleEndInterview = async () => {
+    setEnding(true);
+    setActionError('');
+    try {
+      const data = await endInterviewRequest(room.id);
+      setRoom(data.room);
+      setEndConfirmOpen(false);
+    } catch (err) {
+      setActionError(err.normalized?.message || 'Failed to end interview.');
+    } finally {
+      setEnding(false);
+    }
+  };
+
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-6">
+        <div className="flex items-center gap-3 text-sm text-slate-300">
+          <span className="h-2.5 w-2.5 animate-pulse rounded-full bg-sky-400" />
+          Loading interview room...
+        </div>
+      </div>
+    );
+  }
+
+  if (loadError || !room) {
+    return (
+      <div className="flex min-h-screen items-center justify-center px-6">
+        <div className="w-full max-w-md rounded-2xl border border-rose-500/30 bg-slate-900/80 p-8 text-center">
+          <p className="text-xs font-semibold uppercase tracking-[0.2em] text-rose-400">
+            Room Unavailable
+          </p>
+          <h1 className="mt-2 text-xl font-semibold text-white">Access Denied or Not Found</h1>
+          <p className="mt-3 text-sm text-slate-300">{loadError || 'Room could not be loaded.'}</p>
+          <Link
+            to="/dashboard"
+            className="mt-6 inline-block rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-sky-400"
+          >
+            Back to dashboard
+          </Link>
+        </div>
+      </div>
+    );
+  }
+
+  const roomBadge = ROOM_STATUS_BADGE[room.status] || ROOM_STATUS_BADGE.waiting;
+  const socketBadge = SOCKET_STATUS_BADGE[socketState] || SOCKET_STATUS_BADGE.disconnected;
+  const isInterviewer = room.myRole === 'interviewer';
+  const isCompleted = room.status === 'completed';
+
+  return (
+    <div className="min-h-screen px-4 py-5 sm:px-6 sm:py-6">
+      <div className="mx-auto flex max-w-7xl flex-col gap-5">
+        {/* Room Header */}
+        <header className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-slate-800 bg-slate-900/80 px-5 py-4">
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="truncate text-lg font-semibold text-white">{room.title}</h1>
+              <StatusBadge tone={roomBadge.tone} label={roomBadge.label} />
+              <StatusBadge tone={socketBadge.tone} label={socketBadge.label} />
+            </div>
+            <p className="mt-1 text-xs text-slate-400">
+              Target role: <span className="text-slate-200">{room.jobRole}</span> · Your role:{' '}
+              <span className="capitalize text-sky-300">{room.myRole}</span>
+              {isInterviewer && room.inviteCode ? (
+                <>
+                  {' '}
+                  · Invite: <span className="font-mono text-slate-200">{room.inviteCode}</span>
+                </>
+              ) : null}
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isInterviewer && !isCompleted && room.inviteCode ? (
+              <button
+                type="button"
+                onClick={handleCopyInvite}
+                className="cursor-pointer rounded-lg border border-slate-700 bg-slate-950/60 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-sky-400/60 hover:text-white"
+              >
+                {copiedInvite ? 'Invite link copied!' : 'Copy invite link'}
+              </button>
+            ) : null}
+
+            <button
+              type="button"
+              onClick={() => navigate('/dashboard')}
+              className="cursor-pointer rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
+            >
+              Leave room
+            </button>
+
+            {isInterviewer && !isCompleted ? (
+              <button
+                type="button"
+                onClick={() => setEndConfirmOpen(true)}
+                className="cursor-pointer rounded-lg bg-rose-500 px-3 py-2 text-xs font-semibold text-white transition hover:bg-rose-400"
+              >
+                End interview
+              </button>
+            ) : null}
+          </div>
+        </header>
+
+        {actionError ? (
+          <div className="rounded-lg border border-rose-500/40 bg-rose-500/10 px-4 py-2.5 text-sm text-rose-200">
+            {actionError}
+          </div>
+        ) : null}
+
+        {isCompleted ? (
+          <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
+            This interview has been completed. Chat is read-only and persisted message history
+            remains available.
+          </div>
+        ) : null}
+
+        <div className="grid gap-5 lg:grid-cols-12">
+          {/* Left: Video Placeholders + AI Copilot Placeholder */}
+          <div className="flex flex-col gap-5 lg:col-span-8">
+            <div className="grid gap-4 sm:grid-cols-2">
+              <VideoSlot
+                title="Waiting for interviewer"
+                roleLabel="Interviewer"
+                participant={participantsByRole.interviewer}
+                isOnline={
+                  participantsByRole.interviewer
+                    ? onlineSet.has(participantsByRole.interviewer.userId)
+                    : false
+                }
+                isSelf={participantsByRole.interviewer?.userId === user?.id}
+              />
+              <VideoSlot
+                title="Waiting for candidate to join"
+                roleLabel="Candidate"
+                participant={participantsByRole.candidate}
+                isOnline={
+                  participantsByRole.candidate
+                    ? onlineSet.has(participantsByRole.candidate.userId)
+                    : false
+                }
+                isSelf={participantsByRole.candidate?.userId === user?.id}
+              />
+            </div>
+
+            {/* Media Control Placeholder */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-5 py-3.5">
+              <span className="text-xs text-slate-400">
+                Media controls (Mic, Camera, Screen Share) will be enabled in{' '}
+                <strong className="text-slate-200">Module 4 — WebRTC</strong>.
+              </span>
+              <div className="flex items-center gap-2">
+                {['Mic (Soon)', 'Camera (Soon)', 'Files (Module 5)'].map((label) => (
+                  <span
+                    key={label}
+                    className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-[11px] text-slate-500"
+                  >
+                    {label}
+                  </span>
+                ))}
+              </div>
+            </div>
+
+            {/* AI Copilot Placeholder (role-aware) */}
+            {isInterviewer ? (
+              <div className="rounded-2xl border border-sky-500/25 bg-sky-950/20 p-5">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-400">
+                    Interviewer-Only Channel Active
+                  </p>
+                  <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] text-sky-200">
+                    Placeholder · Modules 6–9
+                  </span>
+                </div>
+                <h2 className="mt-2 text-base font-semibold text-white">
+                  AI Interview Copilot
+                </h2>
+                <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
+                  Your socket has been verified on the private{' '}
+                  <code className="text-sky-300">interviewer</code> channel. Tailored questions,
+                  consent-gated transcripts, live answer evaluations, and follow-up suggestions
+                  will appear here in future modules. Candidates cannot access this channel.
+                </p>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
+                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-400">
+                  Privacy &amp; Consent Notice
+                </p>
+                <p className="mt-2 text-sm leading-relaxed text-slate-300">
+                  No audio recording, speech transcription, or AI evaluation is active. Starting
+                  in Module 8, explicit dual consent will be required before any AI assistance
+                  begins.
+                </p>
+              </div>
+            )}
+          </div>
+
+          {/* Right: Real-Time Chat Panel */}
+          <aside className="flex h-[540px] flex-col rounded-2xl border border-slate-800 bg-slate-900/80 lg:col-span-4 lg:h-[600px]">
+            <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
+              <div>
+                <h2 className="text-sm font-semibold text-white">Room Chat</h2>
+                <p className="text-[11px] text-slate-400">
+                  {room.participantCount}/2 participants · Persisted in MongoDB
+                </p>
+              </div>
+            </div>
+
+            <div className="flex-1 space-y-3 overflow-y-auto px-4 py-4">
+              {messages.length === 0 ? (
+                <div className="flex h-full items-center justify-center text-center text-xs text-slate-500">
+                  No messages yet. Start the conversation below.
+                </div>
+              ) : (
+                messages.map((msg) => {
+                  const isMine = msg.senderId === user?.id;
+                  return (
+                    <div
+                      key={msg.id}
+                      className={`flex flex-col ${isMine ? 'items-end' : 'items-start'}`}
+                    >
+                      <div className="mb-1 flex items-center gap-2 text-[11px] text-slate-400">
+                        <span className="font-medium text-slate-300">
+                          {isMine ? 'You' : msg.senderName}
+                        </span>
+                        <span className="capitalize text-slate-500">{msg.senderRole}</span>
+                        <span>{formatMessageTime(msg.createdAt)}</span>
+                      </div>
+                      <div
+                        className={`max-w-[85%] whitespace-pre-wrap break-words rounded-2xl px-3.5 py-2 text-sm ${
+                          isMine
+                            ? 'bg-sky-500 text-slate-950'
+                            : 'border border-slate-700/80 bg-slate-950/70 text-slate-100'
+                        }`}
+                      >
+                        {msg.content}
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+
+              {peerTyping ? (
+                <p className="text-xs italic text-sky-300">
+                  {peerTyping.userName} is typing...
+                </p>
+              ) : null}
+
+              <div ref={messagesEndRef} />
+            </div>
+
+            <form
+              onSubmit={handleSendMessage}
+              className="border-t border-slate-800 p-3.5"
+            >
+              {chatError ? (
+                <p className="mb-2 text-xs text-rose-300">{chatError}</p>
+              ) : null}
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={draft}
+                  onChange={handleDraftChange}
+                  disabled={isCompleted || socketState !== 'connected'}
+                  maxLength={2000}
+                  placeholder={
+                    isCompleted
+                      ? 'Interview ended'
+                      : socketState === 'connected'
+                        ? 'Type a message...'
+                        : 'Waiting for connection...'
+                  }
+                  className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-950/70 px-3 py-2 text-sm text-white placeholder-slate-500 outline-none transition focus:border-sky-400 disabled:cursor-not-allowed disabled:opacity-60"
+                />
+                <button
+                  type="submit"
+                  disabled={
+                    isCompleted ||
+                    socketState !== 'connected' ||
+                    sending ||
+                    !draft.trim()
+                  }
+                  className="cursor-pointer rounded-lg bg-sky-500 px-4 py-2 text-sm font-semibold text-slate-950 transition hover:bg-sky-400 disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  Send
+                </button>
+              </div>
+            </form>
+          </aside>
+        </div>
+      </div>
+
+      {/* End Interview Confirmation Modal */}
+      {endConfirmOpen ? (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 px-4 backdrop-blur-sm">
+          <div className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
+            <h2 className="text-lg font-semibold text-white">End this interview?</h2>
+            <p className="mt-2 text-sm text-slate-400">
+              This marks the room as completed and disables new chat messages for both
+              participants. Message history will remain accessible.
+            </p>
+            <div className="mt-6 flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => setEndConfirmOpen(false)}
+                disabled={ending}
+                className="cursor-pointer rounded-lg border border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-300 hover:text-white"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleEndInterview}
+                disabled={ending}
+                className="cursor-pointer rounded-lg bg-rose-500 px-3.5 py-2 text-xs font-semibold text-white hover:bg-rose-400 disabled:opacity-60"
+              >
+                {ending ? 'Ending...' : 'Confirm end'}
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  );
+}
