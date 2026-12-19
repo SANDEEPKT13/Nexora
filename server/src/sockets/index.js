@@ -29,6 +29,40 @@ const chatSendSchema = z.object({
   clientMessageId: z.string().trim().min(1).max(100),
 });
 
+// Strict WebRTC signaling schemas — never log SDP or ICE payloads.
+const sdpOfferSchema = z.object({
+  roomId: objectIdSchema,
+  sdp: z.object({
+    type: z.literal('offer'),
+    sdp: z.string().min(1).max(64000),
+  }),
+});
+
+const sdpAnswerSchema = z.object({
+  roomId: objectIdSchema,
+  sdp: z.object({
+    type: z.literal('answer'),
+    sdp: z.string().min(1).max(64000),
+  }),
+});
+
+const iceCandidateSchema = z.object({
+  roomId: objectIdSchema,
+  candidate: z.object({
+    candidate: z.string().max(4000),
+    sdpMid: z.string().max(64).nullable().optional(),
+    sdpMLineIndex: z.number().int().min(0).max(64).nullable().optional(),
+    usernameFragment: z.string().max(256).nullable().optional(),
+  }),
+});
+
+const mediaStateSchema = z.object({
+  roomId: objectIdSchema,
+  audioEnabled: z.boolean(),
+  videoEnabled: z.boolean(),
+  screenSharing: z.boolean(),
+});
+
 function ack(callback, payload) {
   if (typeof callback === 'function') {
     callback(payload);
@@ -62,6 +96,46 @@ export function createSocketServer(httpServer, config) {
 
   const presence = createPresenceStore();
   const rateLimiter = createSocketRateLimiter();
+  // Tracks latest mic/cam/screen-share status per room for reconnecting peers.
+  const mediaStatesByRoom = new Map();
+
+  const getRoomMediaStates = (roomId) => {
+    const roomMap = mediaStatesByRoom.get(roomId);
+    return roomMap ? Object.fromEntries(roomMap.entries()) : {};
+  };
+
+  const setRoomMediaState = (roomId, userId, state) => {
+    if (!mediaStatesByRoom.has(roomId)) {
+      mediaStatesByRoom.set(roomId, new Map());
+    }
+    mediaStatesByRoom.get(roomId).set(userId, state);
+  };
+
+  const clearRoomMediaState = (roomId, userId) => {
+    const roomMap = mediaStatesByRoom.get(roomId);
+    if (!roomMap) return;
+    roomMap.delete(userId);
+    if (roomMap.size === 0) {
+      mediaStatesByRoom.delete(roomId);
+    }
+  };
+
+  const verifyJoinedActiveRoom = async (socket, roomId) => {
+    const role = socket.data.roomRoles.get(roomId);
+    if (!role) {
+      return { ok: false, error: { code: 'NOT_IN_ROOM', message: 'Join the room first' } };
+    }
+
+    const room = await InterviewRoom.findById(roomId).select('status').lean();
+    if (!room) {
+      return { ok: false, error: { code: 'ROOM_NOT_FOUND', message: 'Interview room not found' } };
+    }
+    if (room.status === 'completed') {
+      return { ok: false, error: { code: 'ROOM_COMPLETED', message: 'This interview has ended' } };
+    }
+
+    return { ok: true, role };
+  };
 
   io.use(createSocketAuthMiddleware(config));
 
@@ -125,6 +199,7 @@ export function createSocketServer(httpServer, config) {
           role: membership.role,
           roomStatus: room.status,
           onlineUserIds,
+          mediaStates: getRoomMediaStates(roomId),
           interviewerChannelJoined: membership.role === 'interviewer',
         });
       } catch {
@@ -147,6 +222,13 @@ export function createSocketServer(httpServer, config) {
       socket.data.roomRoles.delete(roomId);
 
       const onlineUserIds = presence.remove(roomId, user.id, socket.id);
+      if (!onlineUserIds.includes(user.id)) {
+        clearRoomMediaState(roomId, user.id);
+        socket.to(roomChannelName(roomId)).emit('webrtc:peer-left', {
+          roomId,
+          userId: user.id,
+        });
+      }
       io.to(roomChannelName(roomId)).emit('presence:update', {
         roomId,
         onlineUserIds,
@@ -265,6 +347,142 @@ export function createSocketServer(httpServer, config) {
       });
     });
 
+    // --- WebRTC Peer-to-Peer Signaling (media NEVER passes through Express) ---
+
+    socket.on('webrtc:ready', async (rawPayload, callback) => {
+      if (!rateLimiter.allow(`${socket.id}:rtc_ready`, { maxEvents: 15, windowMs: 10000 })) {
+        return ack(callback, { ok: false, error: { code: 'RATE_LIMITED', message: 'Too many ready signals' } });
+      }
+      const parsed = roomJoinSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        return ack(callback, { ok: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid room ID' } });
+      }
+
+      try {
+        const check = await verifyJoinedActiveRoom(socket, parsed.data.roomId);
+        if (!check.ok) return ack(callback, check);
+
+        socket.to(roomChannelName(parsed.data.roomId)).emit('webrtc:ready', {
+          roomId: parsed.data.roomId,
+          fromUserId: user.id,
+          fromRole: check.role,
+        });
+        return ack(callback, { ok: true });
+      } catch {
+        return ack(callback, { ok: false, error: { code: 'INTERNAL_ERROR', message: 'Signaling error' } });
+      }
+    });
+
+    socket.on('webrtc:offer', async (rawPayload, callback) => {
+      if (!rateLimiter.allow(`${socket.id}:rtc_sdp`, { maxEvents: 25, windowMs: 10000 })) {
+        return ack(callback, { ok: false, error: { code: 'RATE_LIMITED', message: 'Too many signaling messages' } });
+      }
+      const parsed = sdpOfferSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        return ack(callback, { ok: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid offer payload' } });
+      }
+
+      try {
+        const check = await verifyJoinedActiveRoom(socket, parsed.data.roomId);
+        if (!check.ok) return ack(callback, check);
+
+        // Relay SDP strictly to the peer in the same authorized room without logging it.
+        socket.to(roomChannelName(parsed.data.roomId)).emit('webrtc:offer', {
+          roomId: parsed.data.roomId,
+          fromUserId: user.id,
+          fromRole: check.role,
+          sdp: parsed.data.sdp,
+        });
+        return ack(callback, { ok: true });
+      } catch {
+        return ack(callback, { ok: false, error: { code: 'INTERNAL_ERROR', message: 'Signaling error' } });
+      }
+    });
+
+    socket.on('webrtc:answer', async (rawPayload, callback) => {
+      if (!rateLimiter.allow(`${socket.id}:rtc_sdp`, { maxEvents: 25, windowMs: 10000 })) {
+        return ack(callback, { ok: false, error: { code: 'RATE_LIMITED', message: 'Too many signaling messages' } });
+      }
+      const parsed = sdpAnswerSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        return ack(callback, { ok: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid answer payload' } });
+      }
+
+      try {
+        const check = await verifyJoinedActiveRoom(socket, parsed.data.roomId);
+        if (!check.ok) return ack(callback, check);
+
+        socket.to(roomChannelName(parsed.data.roomId)).emit('webrtc:answer', {
+          roomId: parsed.data.roomId,
+          fromUserId: user.id,
+          fromRole: check.role,
+          sdp: parsed.data.sdp,
+        });
+        return ack(callback, { ok: true });
+      } catch {
+        return ack(callback, { ok: false, error: { code: 'INTERNAL_ERROR', message: 'Signaling error' } });
+      }
+    });
+
+    socket.on('webrtc:ice-candidate', async (rawPayload, callback) => {
+      if (!rateLimiter.allow(`${socket.id}:rtc_ice`, { maxEvents: 150, windowMs: 10000 })) {
+        return ack(callback, { ok: false, error: { code: 'RATE_LIMITED', message: 'Too many ICE candidates' } });
+      }
+      const parsed = iceCandidateSchema.safeParse(rawPayload);
+      if (!parsed.success) {
+        return ack(callback, { ok: false, error: { code: 'VALIDATION_ERROR', message: 'Invalid ICE candidate payload' } });
+      }
+
+      try {
+        const check = await verifyJoinedActiveRoom(socket, parsed.data.roomId);
+        if (!check.ok) return ack(callback, check);
+
+        socket.to(roomChannelName(parsed.data.roomId)).emit('webrtc:ice-candidate', {
+          roomId: parsed.data.roomId,
+          fromUserId: user.id,
+          fromRole: check.role,
+          candidate: parsed.data.candidate,
+        });
+        return ack(callback, { ok: true });
+      } catch {
+        return ack(callback, { ok: false, error: { code: 'INTERNAL_ERROR', message: 'Signaling error' } });
+      }
+    });
+
+    socket.on('webrtc:leave', (rawPayload) => {
+      const parsed = roomJoinSchema.safeParse(rawPayload);
+      if (!parsed.success) return;
+      const role = socket.data.roomRoles.get(parsed.data.roomId);
+      if (!role) return;
+
+      clearRoomMediaState(parsed.data.roomId, user.id);
+      socket.to(roomChannelName(parsed.data.roomId)).emit('webrtc:peer-left', {
+        roomId: parsed.data.roomId,
+        userId: user.id,
+      });
+    });
+
+    socket.on('media:state', (rawPayload) => {
+      if (!rateLimiter.allow(`${socket.id}:media`, { maxEvents: 25, windowMs: 5000 })) {
+        return;
+      }
+      const parsed = mediaStateSchema.safeParse(rawPayload);
+      if (!parsed.success) return;
+
+      const { roomId, audioEnabled, videoEnabled, screenSharing } = parsed.data;
+      const role = socket.data.roomRoles.get(roomId);
+      if (!role) return;
+
+      const state = { audioEnabled, videoEnabled, screenSharing };
+      setRoomMediaState(roomId, user.id, state);
+      socket.to(roomChannelName(roomId)).emit('media:state', {
+        roomId,
+        userId: user.id,
+        role,
+        ...state,
+      });
+    });
+
     // Guarded placeholder for future interviewer-only AI copilot requests (Modules 7–9).
     socket.on('copilot:subscribe-check', (rawPayload, callback) => {
       const parsed = roomJoinSchema.safeParse(rawPayload);
@@ -292,6 +510,13 @@ export function createSocketServer(httpServer, config) {
     socket.on('disconnecting', () => {
       for (const roomId of socket.data.roomRoles.keys()) {
         const onlineUserIds = presence.remove(roomId, user.id, socket.id);
+        if (!onlineUserIds.includes(user.id)) {
+          clearRoomMediaState(roomId, user.id);
+          io.to(roomChannelName(roomId)).emit('webrtc:peer-left', {
+            roomId,
+            userId: user.id,
+          });
+        }
         io.to(roomChannelName(roomId)).emit('presence:update', {
           roomId,
           onlineUserIds,

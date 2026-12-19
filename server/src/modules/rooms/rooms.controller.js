@@ -5,12 +5,14 @@ import {
   getRoomMessages,
   joinRoomByInviteCode,
   listUserRooms,
+  requireRoomMembership,
 } from './rooms.service.js';
 import { messagesQuerySchema } from './rooms.validation.js';
 import { AppError } from '../../utils/AppError.js';
+import { buildIceServers } from '../../utils/iceConfig.js';
 import { roomChannelName } from '../../sockets/channels.js';
 
-export function createRoomsController() {
+export function createRoomsController(config) {
   return {
     async create(req, res, next) {
       try {
@@ -97,6 +99,16 @@ export function createRoomsController() {
         }
 
         return res.status(200).json({ room });
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async getIceServers(req, res, next) {
+      try {
+        await requireRoomMembership(req.params.roomId, req.user._id);
+        const iceConfig = buildIceServers(config, req.user._id);
+        return res.status(200).json(iceConfig);
       } catch (err) {
         return next(err);
       }

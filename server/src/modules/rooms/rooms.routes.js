@@ -7,7 +7,7 @@ import { createRoomsController } from './rooms.controller.js';
 export function createRoomsRouter(config) {
   const router = Router();
   const requireAuth = createAuthMiddleware(config);
-  const controller = createRoomsController();
+  const controller = createRoomsController(config);
 
   // Every interview room route requires an authenticated user.
   router.use(requireAuth);
@@ -16,6 +16,7 @@ export function createRoomsRouter(config) {
   router.get('/', controller.list);
   router.post('/join', validateBody(joinRoomSchema), controller.join);
   router.get('/:roomId', controller.getById);
+  router.get('/:roomId/ice-servers', controller.getIceServers);
   router.get('/:roomId/messages', controller.listMessages);
   router.post('/:roomId/end', controller.end);
 

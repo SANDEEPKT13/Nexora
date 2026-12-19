@@ -96,6 +96,24 @@ const envSchema = z
       .int()
       .min(1000)
       .default(15 * 60 * 1000),
+
+    // Module 4 — WebRTC STUN/TURN configuration (served strictly to room members via API)
+    STUN_URLS: z
+      .string()
+      .default('stun:stun.l.google.com:19302,stun:stun1.l.google.com:19302'),
+    TURN_URLS: z.string().optional().default(''),
+    // Preferred: shared secret for short-lived HMAC-SHA1 TURN REST credentials (coturn).
+    TURN_SHARED_SECRET: z.string().optional().default(''),
+    TURN_CREDENTIAL_TTL_SECONDS: z.coerce
+      .number()
+      .int()
+      .min(60)
+      .max(86400)
+      .default(3600),
+    // Optional fallback for managed TURN providers that issue static credentials.
+    // Still kept strictly server-side behind auth; never placed in client/.env.
+    TURN_USERNAME: z.string().optional().default(''),
+    TURN_CREDENTIAL: z.string().optional().default(''),
   })
   .superRefine((data, ctx) => {
     const isProduction = data.NODE_ENV === 'production';
@@ -157,9 +175,18 @@ export function loadEnv(rawEnv = process.env) {
     origin.trim().replace(/\/+$/, '')
   );
 
+  const stunUrls = result.data.STUN_URLS.split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+  const turnUrls = result.data.TURN_URLS.split(',')
+    .map((u) => u.trim())
+    .filter(Boolean);
+
   return Object.freeze({
     ...result.data,
     CLIENT_ORIGINS: Object.freeze(clientOrigins),
+    STUN_URLS: Object.freeze(stunUrls),
+    TURN_URLS: Object.freeze(turnUrls),
     AI_SERVICE_BASE_URL: result.data.AI_SERVICE_BASE_URL.replace(/\/+$/, ''),
     COOKIE_SECURE: cookieSecure,
     isProduction,
