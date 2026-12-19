@@ -1,0 +1,170 @@
+import 'dotenv/config';
+import { z } from 'zod';
+
+const PLACEHOLDER_SECRET_MARKERS = ['replace-with', 'changeme', 'your-secret'];
+
+/**
+ * Schema for all required and optional server environment variables.
+ * Validating once at startup prevents silent `undefined` or weak-secret bugs.
+ */
+const envSchema = z
+  .object({
+    NODE_ENV: z
+      .enum(['development', 'test', 'production'])
+      .default('development'),
+    PORT: z.coerce
+      .number()
+      .int()
+      .min(1, 'PORT must be between 1 and 65535')
+      .max(65535, 'PORT must be between 1 and 65535')
+      .default(5000),
+    // Explicit allowlist origin(s), comma-separated. Never use '*' with credentials.
+    CLIENT_ORIGIN: z
+      .string()
+      .min(1, 'CLIENT_ORIGIN is required')
+      .refine(
+        (value) =>
+          value
+            .split(',')
+            .map((origin) => origin.trim())
+            .every((origin) => {
+              if (origin === '*') return false;
+              try {
+                const parsed = new URL(origin);
+                return parsed.protocol === 'http:' || parsed.protocol === 'https:';
+              } catch {
+                return false;
+              }
+            }),
+        'CLIENT_ORIGIN must contain one or more valid http(s) URLs and cannot be "*"'
+      ),
+    MONGODB_URI: z
+      .string()
+      .min(1, 'MONGODB_URI is required')
+      .refine(
+        (value) =>
+          value.startsWith('mongodb://') || value.startsWith('mongodb+srv://'),
+        'MONGODB_URI must start with "mongodb://" or "mongodb+srv://"'
+      ),
+    AI_SERVICE_BASE_URL: z
+      .string()
+      .url('AI_SERVICE_BASE_URL must be a valid URL')
+      .refine(
+        (value) => value.startsWith('http://') || value.startsWith('https://'),
+        'AI_SERVICE_BASE_URL must use http:// or https://'
+      )
+      .default('http://127.0.0.1:8000'),
+    LOG_LEVEL: z.enum(['debug', 'info', 'warn', 'error']).default('info'),
+
+    // Module 2 — JWT & cookie session configuration
+    JWT_ACCESS_SECRET: z
+      .string()
+      .min(32, 'JWT_ACCESS_SECRET must be at least 32 characters long'),
+    JWT_ACCESS_EXPIRES_IN: z
+      .string()
+      .regex(
+        /^\d+[smhd]$/,
+        'JWT_ACCESS_EXPIRES_IN must be a duration like "15m", "900s", or "1h"'
+      )
+      .default('15m'),
+    REFRESH_TOKEN_EXPIRES_DAYS: z.coerce
+      .number()
+      .int()
+      .min(1, 'REFRESH_TOKEN_EXPIRES_DAYS must be between 1 and 90')
+      .max(90, 'REFRESH_TOKEN_EXPIRES_DAYS must be between 1 and 90')
+      .default(7),
+    COOKIE_SECURE: z
+      .enum(['true', 'false'])
+      .optional(),
+    COOKIE_SAME_SITE: z
+      .enum(['lax', 'strict', 'none'])
+      .default('lax'),
+    BCRYPT_SALT_ROUNDS: z.coerce
+      .number()
+      .int()
+      .min(4, 'BCRYPT_SALT_ROUNDS must be between 4 and 15')
+      .max(15, 'BCRYPT_SALT_ROUNDS must be between 4 and 15')
+      .default(12),
+    AUTH_RATE_LIMIT_MAX: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(10000)
+      .default(15),
+    AUTH_RATE_LIMIT_WINDOW_MS: z.coerce
+      .number()
+      .int()
+      .min(1000)
+      .default(15 * 60 * 1000),
+  })
+  .superRefine((data, ctx) => {
+    const isProduction = data.NODE_ENV === 'production';
+    const cookieSecure =
+      data.COOKIE_SECURE !== undefined ? data.COOKIE_SECURE === 'true' : isProduction;
+
+    // Browsers reject SameSite=None cookies unless Secure=true is also set.
+    if (data.COOKIE_SAME_SITE === 'none' && !cookieSecure) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['COOKIE_SECURE'],
+        message: 'COOKIE_SECURE must be true when COOKIE_SAME_SITE is "none"',
+      });
+    }
+
+    if (isProduction && !cookieSecure) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['COOKIE_SECURE'],
+        message: 'COOKIE_SECURE must be true in production',
+      });
+    }
+
+    const lowered = data.JWT_ACCESS_SECRET.toLowerCase();
+    if (
+      isProduction &&
+      PLACEHOLDER_SECRET_MARKERS.some((marker) => lowered.includes(marker))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['JWT_ACCESS_SECRET'],
+        message: 'JWT_ACCESS_SECRET cannot use a placeholder value in production',
+      });
+    }
+  });
+
+/**
+ * Parses and validates raw environment input, returning a frozen config object.
+ * Exported separately so tests can validate edge cases without mutating process.env.
+ */
+export function loadEnv(rawEnv = process.env) {
+  const result = envSchema.safeParse(rawEnv);
+
+  if (!result.success) {
+    const details = result.error.issues
+      .map((issue) => `  - ${issue.path.join('.') || 'env'}: ${issue.message}`)
+      .join('\n');
+
+    throw new Error(`Invalid server environment configuration:\n${details}`);
+  }
+
+  const isProduction = result.data.NODE_ENV === 'production';
+  const cookieSecure =
+    result.data.COOKIE_SECURE !== undefined
+      ? result.data.COOKIE_SECURE === 'true'
+      : isProduction;
+
+  const clientOrigins = result.data.CLIENT_ORIGIN.split(',').map((origin) =>
+    origin.trim().replace(/\/+$/, '')
+  );
+
+  return Object.freeze({
+    ...result.data,
+    CLIENT_ORIGINS: Object.freeze(clientOrigins),
+    AI_SERVICE_BASE_URL: result.data.AI_SERVICE_BASE_URL.replace(/\/+$/, ''),
+    COOKIE_SECURE: cookieSecure,
+    isProduction,
+  });
+}
+
+// Fail fast on import when running the actual server process.
+export const env = loadEnv();

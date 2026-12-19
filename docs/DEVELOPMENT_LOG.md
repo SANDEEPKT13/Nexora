@@ -1,0 +1,85 @@
+# NEXORA 2.0 — Development Log
+
+Tracks architectural milestones, completed modules, decisions, and lessons learned.
+
+---
+
+## 2026-12-19 — Planning & Documentation Phase
+
+- **Status:** Complete (no application code or dependencies installed yet).
+- **Key Decisions Recorded:**
+  - Per-room roles (`interviewer` / `candidate`) instead of fixed account roles.
+  - JWT short-lived access tokens + rotating, revocable HTTP-only refresh cookies.
+  - Node.js (`server/`) as sole browser-facing gateway; `ai-service/` (FastAPI) internal-only over authenticated HTTP.
+  - Server-side STT starting with Groq Whisper chunked transcription behind a provider abstraction.
+  - MongoDB + Mongoose from start; local file storage behind an S3-ready abstraction; Redis, BullMQ, Docker, and vector DB deferred until justified.
+  - Dual explicit consent gating STT/AI with non-destructive P2P fallback on mid-interview revocation.
+  - Manual answer evaluation first → turn-based evaluation later (no fixed rolling intervals); LangGraph conditional follow-ups; Pydantic validation; centralized Groq model routing.
+  - Monorepo structure with `client/` (React + JavaScript + Tailwind CSS), `server/` (Node.js + Express), `ai-service/` (Python + FastAPI), and `docs/`.
+- **Artifacts Created:**
+  - Root: `AGENTS.md`, `README.md`, `.gitignore`, `.env.example`
+  - Docs: `PROJECT_OVERVIEW.md`, `REQUIREMENTS.md`, `ARCHITECTURE.md`, `TECH_STACK.md`, `DATABASE_DESIGN.md`, `API_DESIGN.md`, `AI_WORKFLOWS.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`
+  - Supporting records: `docs/decisions/ADR-001-initial-architecture.md`, `docs/modules/module-01-plan.md`
+- **Open Items Before Module 1 Coding:**
+  - Confirm `client/` JavaScript choice (vs. earlier TypeScript mention) and `server/` ESM vs. CommonJS.
+  - Confirm Python tooling (`venv` + `pyproject.toml` vs. `uv`/`poetry`) and whether MongoDB connects in Module 1 or Module 2.
+
+---
+
+## 2026-12-19 — Module 1: Project Initialization (Complete)
+
+- **Status:** Implemented and verified locally. Waiting for user approval before starting Module 2.
+- **Confirmed Module 1 Choices:**
+  - `client/`: React 18 + Vite 6 + **JavaScript** (no TypeScript) + Tailwind CSS v4 (`@tailwindcss/vite`) + React Router v7 + Axios.
+  - `server/`: Node.js 20 + Express 4 (**ES Modules**) + Mongoose 9 + Zod 4 + Helmet + CORS + dotenv.
+  - `ai-service/`: Python 3.9.13 (`.venv`) + FastAPI + Uvicorn + Pydantic v2 + `pydantic-settings` + pytest/httpx (no LangChain, LangGraph, or Groq SDK yet).
+  - MongoDB connects during Module 1 startup; `GET /api/health` returns `200 ok` when connected and `503 degraded` when disconnected.
+- **Key Engineering & Security Decisions:**
+  - Upgraded `server/` dependencies from initial `mongoose@^8.9.5` / `zod@^3.24.1` to `mongoose@^9.13.6` / `zod@^4.6.7` after `npm audit` flagged 3 advisories (1 high, 2 critical). Final audit: **0 vulnerabilities** in both `server/` and `client/`.
+  - Separated `server/src/app.js` (Express factory) from `server/src/server.js` (MongoDB connect, listen, graceful shutdown) for clean testing.
+  - Bound `ai-service/` to `127.0.0.1` by default with **no browser CORS middleware**, reinforcing that Node.js is the sole browser-facing gateway.
+  - Used `app.dependency_overrides[get_settings]` in `ai-service/app/main.py` so tests inject settings cleanly without global cache pollution.
+  - Added `ai-service/pytest.ini` (`pythonpath = .`) so `pytest` resolves `app` reliably.
+  - Validated `VITE_API_BASE_URL` in `client/src/config/env.js` and rendered an explicit configuration error screen instead of crashing silently.
+  - Kept `.env` files local/untracked (verified excluded by `.gitignore`) and committed only placeholder `.env.example` templates.
+- **Files Created:**
+  - `client/`: `package.json`, `.env.example`, `index.html`, `vite.config.js`, `src/index.css`, `src/main.jsx`, `src/App.jsx`, `src/config/env.js`, `src/api/client.js`, `src/api/health.js`, `src/components/StatusBadge.jsx`, `src/pages/LandingPage.jsx`, `src/pages/NotFoundPage.jsx`
+  - `server/`: `package.json`, `.env.example`, `src/server.js`, `src/app.js`, `src/config/env.js`, `src/config/db.js`, `src/middleware/errorHandler.js`, `src/routes/health.routes.js`, `tests/health.test.js`
+  - `ai-service/`: `requirements.txt`, `requirements-dev.txt`, `pytest.ini`, `.env.example`, `app/__init__.py`, `app/main.py`, `app/core/__init__.py`, `app/core/config.py`, `app/api/__init__.py`, `app/api/routes/__init__.py`, `app/api/routes/health.py`, `tests/test_health.py`
+  - Updated: `README.md`, `docs/ROADMAP.md`, `docs/DEVELOPMENT_LOG.md`
+- **Actual Test Results:**
+  - `server/` unit tests (`npm test`): **7/7 passed** (4 env validation tests + 3 HTTP tests covering `503 degraded`, `404`, and `403 CORS_FORBIDDEN`).
+  - `server/` live smoke test against local MongoDB (`127.0.0.1:27017`): `GET /api/health` returned **200 OK**, `Access-Control-Allow-Origin: http://localhost:5173`, `database: { connected: true, state: "connected" }`.
+  - `ai-service/` pytest (`pytest -v`): **4/4 passed in 1.25s**.
+  - `ai-service/` live smoke test: `GET http://127.0.0.1:8000/health` returned **200 OK** with `service: "nexora-ai-service"`.
+  - `client/` production build (`npm run build`): succeeded in 5.31s (`dist/index.html`, `17.26 kB` CSS, `251.65 kB` JS); verified `http://localhost:5000` bundled and no `mongodb://` or `INTERNAL_SERVICE_SECRET` strings present.
+  - `npm audit`: `server/` **0 vulnerabilities**, `client/` **0 vulnerabilities**.
+  - Note: `.git` is not initialized yet in this directory — run `git init` before your first commit.
+- **Next Step:** Awaiting approval to plan and implement **Module 2: Authentication, Per-Room Roles & Membership Authorization**.
+
+---
+
+## 2026-12-19 — Module 2: Authentication and Authorization (Complete)
+
+- **Status:** Implemented and verified locally. Waiting for user approval before starting Module 3.
+- **Note on Scope:** Per Module 2 instructions, users carry **no permanent `candidate` or `interviewer` role**; per-room `RoomMembership` authorization will be introduced with interview rooms in Module 3.
+- **Backend Additions (`server/`):**
+  - Dependencies: `bcrypt`, `jsonwebtoken`, `cookie-parser`, `express-rate-limit` (**0 vulnerabilities** on `npm audit`).
+  - Env validation ([server/src/config/env.js](server/src/config/env.js)): added `JWT_ACCESS_SECRET` (min 32 chars, placeholder rejected in production), `JWT_ACCESS_EXPIRES_IN` (`15m`), `REFRESH_TOKEN_EXPIRES_DAYS` (`7`), `COOKIE_SECURE`, `COOKIE_SAME_SITE` (enforces `COOKIE_SECURE=true` with `SameSite=None` and in production), `BCRYPT_SALT_ROUNDS` (`12`), `AUTH_RATE_LIMIT_MAX` (`15`), `AUTH_RATE_LIMIT_WINDOW_MS` (`900000`).
+  - Models: `user.model.js` (`name`, `email`, `passwordHash` with `select: false`, `timestamps: true`, **no `role` field**, `toJSON` sanitizer) and `refreshToken.model.js` (SHA-256 `tokenHash`, `familyId`, TTL `expiresAt`, `revokedAt`, `replacedByTokenId`).
+  - Security utilities & middleware: `utils/AppError.js`, `utils/tokens.js` (HS256 + issuer/audience JWTs, 48-byte opaque refresh tokens hashed with SHA-256, `/api/auth`-scoped HttpOnly cookies), `middleware/validate.js` (Zod), `middleware/auth.js` (`TOKEN_EXPIRED` vs `INVALID_TOKEN`/`UNAUTHORIZED`), `middleware/csrf.js` (Origin/Referer allowlist check on cookie endpoints alongside `SameSite=Lax`), `middleware/rateLimit.js`.
+  - Auth module: `modules/auth/auth.validation.js`, `auth.service.js` (atomic rotation via `findOneAndUpdate(..., { returnDocument: 'after' })` + full-family reuse revocation + race-safe duplicate email `11000` handling), `auth.controller.js`, `auth.routes.js`.
+  - Mounted `cookieParser()` and `/api/auth` in `server/src/app.js`; updated `errorHandler.js` to return Zod validation `details`.
+  - Endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `POST /api/auth/refresh`, `GET /api/auth/me`.
+- **Frontend Additions (`client/`):**
+  - `api/tokenStore.js` — pure **in-memory** access token store (no `localStorage`/`sessionStorage`).
+  - `api/client.js` — Bearer request interceptor + single-flight `refreshSessionOnce()` queue with `_retry` loop guard and auth-failure callback.
+  - `api/auth.js` — typed-by-contract wrappers for register, login, logout, refresh, and `/auth/me`.
+  - `context/AuthContext.jsx` — session restoration on mount safe under React 18 `StrictMode` double-effect (deduped via `refreshSessionOnce`).
+  - Components & pages: `AuthLayout.jsx`, `ProtectedRoute.jsx`, `GuestOnlyRoute.jsx`, `LoginPage.jsx`, `RegisterPage.jsx`, `DashboardPage.jsx`; updated `LandingPage.jsx` header links and `App.jsx` routes.
+- **Actual Test Results:**
+  - `server/` unit + MongoDB integration tests (`npm test`): **17/17 passed** (clean zero deprecation warnings after updating `express-rate-limit` named import and Mongoose 9 `returnDocument: 'after'`).
+  - `ai-service/` pytest (`pytest -v`): **4/4 passed** (Module 1 untouched).
+  - `client/` production build (`npm run build`): succeeded in 2.65s (`index.html`, `20.46 kB` CSS, `267.61 kB` JS); verified zero `localStorage`, `JWT_ACCESS_SECRET`, or `mongodb://` strings in bundle.
+  - Live MongoDB verification used isolated `nexora_auth_test` database and dropped it in test teardown.
+- **Next Step:** Awaiting approval to plan and implement **Module 3: Private Interview Rooms, Per-Room Roles, Socket.io Signaling & Real-Time Chat**.
