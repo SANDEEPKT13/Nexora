@@ -133,3 +133,27 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
   - Real media streaming (two cameras/mics, echo cancellation, screen share picker, OS permission prompts) requires manual testing in real browsers; automated tests verify server signaling, authorization, and ICE credential logic only.
   - Local same-machine/LAN calls succeed with **STUN only**; calls across **strict/symmetric NATs or corporate firewalls require a configured TURN server** (`TURN_URLS` + `TURN_SHARED_SECRET`).
 - **Next Step:** Awaiting approval to plan and implement **Module 5: Secure File Sharing and Resume Uploads**.
+
+---
+
+## 2026-12-19 — Module 5: Secure File Sharing and Resume Uploads (Complete)
+
+- **Status:** Implemented and verified against live MongoDB, real multipart uploads, and Socket.io events. Waiting for user approval before starting Module 6.
+- **Backend Additions (`server/`):**
+  - Dependency: `multer` (**0 vulnerabilities** on `npm audit`).
+  - Config ([server/src/config/env.js](server/src/config/env.js) & `.env.example`): `STORAGE_DRIVER` (`local`), `LOCAL_UPLOAD_DIR` (`./uploads`), `MAX_UPLOAD_SIZE_MB` (`10`, max `50`).
+  - Storage abstraction: `services/storage/localStorage.js` (strict path-traversal guard, outside public routes) & `services/storage/index.js` (`createStorageService` factory ready for S3 migration).
+  - Models: `models/file.model.js` (`storageKey` and `storageDriver` hidden with `select: false` and omitted from JSON), extended `message.model.js` (`messageType`, `fileId`), extended `interviewRoom.model.js` (`activeResumeFileId`, `preparation`).
+  - Files module: `modules/files/fileValidation.js` (extension + MIME + magic-byte checks for PDF/PNG/JPEG/DOCX/TXT, filename sanitization), `files.service.js` (orphan cleanup on failure, resume replacement cleanup, cross-room IDOR protection), `files.controller.js` (membership check **before** Multer buffering, hardened `attachment`/`nosniff`/`no-store` downloads, metadata-only Socket.io events), `files.routes.js`.
+  - Added role-scoped `PATCH /api/rooms/:roomId/preparation` emitting `room:preparation-updated`.
+- **Frontend Additions (`client/`):**
+  - `api/files.js` (upload with progress callbacks, authenticated Blob download, delete, preparation update), `utils/formatBytes.js`.
+  - `components/FilesAndPrepPanel.jsx` (Resume PDF upload/replace for candidate & download for interviewer, Prep Context form with role-enforced editing, Shared Files list).
+  - Extended `pages/InterviewRoomPage.jsx` with chat attachment button, drag-and-drop overlay, upload progress bar, persistent file message cards (with graceful deleted-file state), and real-time listeners for `file:shared`, `file:deleted`, `file:resume-updated`, and `room:preparation-updated` while preserving WebRTC and chat.
+- **Actual Test Results:**
+  - `server/` test suite (`npm test`): **29/29 passed, 0 failed, 0 warnings** (6.18s) — includes 4 new file suites verifying storage traversal blocking, PDF/PNG/DOCX/TXT upload + hardened download + Socket.io metadata events + deletion, spoofed content (`INVALID_FILE_CONTENT`) / bad extension / oversized `413` / cross-room isolation, candidate-only PDF resume replace with old-file cleanup, and preparation RBAC & persistence.
+  - Note: caught & verified Mongoose `.populate('fileId')` returning `null` after deletion so chat history gracefully displays `(file removed)`.
+  - `client/` production build (`npm run build`): succeeded in 3.23s (`index.html` `0.48 kB`, CSS `35.49 kB`, JS `371.51 kB`).
+- **Docs Updated:** `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
+- **Known Limitations:** Files are stored on local disk (`server/uploads/`, excluded from Git); migrate the storage interface to S3-compatible object storage before production deployment.
+- **Next Step:** Awaiting approval to plan and implement **Module 6: FastAPI AI Service Foundation and Pydantic Schemas**.

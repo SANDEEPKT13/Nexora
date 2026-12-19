@@ -1,6 +1,6 @@
 # NEXORA 2.0 — Database Design (Target Schema Blueprint)
 
-> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, and `messages` are **implemented** (Modules 2–3). Remaining collections are planned blueprints for Modules 5–10.
+> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, `messages`, and `files` are **implemented** (Modules 2–5). Remaining collections are planned blueprints for Modules 6–10.
 
 ## Design Principles
 
@@ -24,10 +24,12 @@
 - `createdAt`
 - **Invariant:** Reusing an already-rotated token revokes the entire `familyId`.
 
-### 3. `interviewrooms` (`InterviewRoom` — Implemented in Module 3)
+### 3. `interviewrooms` (`InterviewRoom` — Updated in Module 5)
 - `_id`, `title`, `jobRole`, `inviteCode` (unique, uppercase random `NX-XXXX-XXXX`, indexed)
 - `createdBy` (ref `users`, indexed), `candidateId` (ref `users`, default `null`, indexed — atomic seat claim!)
 - `maxParticipants` (immutable `2`), `status` (`waiting` | `active` | `completed`, indexed)
+- `activeResumeFileId` (ref `files`, default `null`)
+- `preparation`: `{ candidateExperienceLevel, candidateSkills[], candidateSummary, jobDescription, updatedAt }`
 - `startedAt`, `endedAt`, `endedBy` (ref `users`), `createdAt`, `updatedAt`
 - **Concurrency invariant:** Joining executes an atomic `findOneAndUpdate({ _id, status: { $ne: 'completed' }, candidateId: null, createdBy: { $ne: userId } }, ...)` so standalone MongoDB enforces the 2-participant cap under concurrent joins without multi-document transactions.
 
@@ -38,16 +40,20 @@
   - `{ roomId: 1, userId: 1 }` — prevents duplicate memberships
   - `{ roomId: 1, role: 1 }` — enforces max 1 interviewer and 1 candidate per room at DB level
 
-### 5. `messages` (`Message` — Implemented in Module 3)
+### 5. `messages` (`Message` — Updated in Module 5)
 - `_id`, `roomId` (ref `interviewrooms`, indexed), `senderId` (ref `users`), `senderRole` (`interviewer` | `candidate`)
-- `clientMessageId` (required string for idempotent retries), `content` (trimmed, 1..2000 chars), `createdAt`
+- `clientMessageId` (required string for idempotent retries), `content` (trimmed, 1..2000 chars)
+- `messageType` (`text` | `file`, default `text`), `fileId` (ref `files`, default `null`)
+- `createdAt`
 - Unique compound index: `{ roomId: 1, senderId: 1, clientMessageId: 1 }` — prevents duplicate persisted messages
 - Query index: `{ roomId: 1, createdAt: 1, _id: 1 }` — deterministic chronological history
 
-### 6. `files` (Module 5)
-- `_id`, `roomId` (ref `rooms`, indexed), `uploadedBy` (ref `users`), `purpose` (`resume` | `shared`)
-- `originalName` (display only, sanitized), `storageKey` (random server key), `storageDriver` (`local` | `s3`)
-- `mimeType` (verified), `sizeBytes`, `extractedTextStatus`, `createdAt`, `deletedAt`
+### 6. `files` (`FileRecord` — Implemented in Module 5)
+- `_id`, `roomId` (ref `interviewrooms`, indexed), `uploadedBy` (ref `users`), `uploaderRole` (`interviewer` | `candidate`)
+- `purpose` (`shared` | `resume`), `originalName` (sanitized display name), `storageKey` (unique UUID key, `select: false`), `storageDriver` (`local` | `s3`, `select: false`)
+- `mimeType` (verified), `extension`, `sizeBytes`, `isActiveResume` (boolean), `uploadedAt`
+- Index: `{ roomId: 1, purpose: 1, uploadedAt: -1 }`
+- **Security invariant:** `storageKey` and `storageDriver` are never serialized to clients.
 
 ### 7. `consent_records` (Module 8)
 - `_id`, `roomId` (ref `rooms`, unique per current state OR append-only `consent_events` + current summary on room)

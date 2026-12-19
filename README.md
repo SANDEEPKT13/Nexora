@@ -2,7 +2,7 @@
 
 AI-powered 1:1 human-to-human interview and collaboration platform with consent-gated, real-time AI assistance.
 
-> **Current Status:** **Module 4 (WebRTC Peer-to-Peer Communication)** implemented — awaiting review/approval before starting Module 5 (Secure File Sharing & Resume Uploads).
+> **Current Status:** **Module 5 (Secure File Sharing & Resume Uploads)** implemented — awaiting review/approval before starting Module 6 (FastAPI AI Service Foundation & Pydantic Schemas).
 
 ## Repository Structure
 

@@ -1,6 +1,6 @@
 # NEXORA 2.0 — API & Real-Time Contract Design
 
-> **Status:** Modules 1–4 endpoints and Socket.io events are **implemented**. Module 5+ entries remain target contracts.
+> **Status:** Modules 1–5 endpoints and Socket.io events are **implemented**. Module 6+ entries remain target contracts.
 
 ## Architectural Gateway Rule
 
@@ -39,10 +39,12 @@ Success responses return JSON resource objects or `{ data, meta }`. Error respon
 | 3 | `GET /api/rooms/:roomId/messages` | Room member | Fetch persisted chat history (`?limit=1..200`, default `100`, chronological) |
 | 3 | `POST /api/rooms/:roomId/end` | **Interviewer only** | Transition room to `completed`, broadcast `room:ended` to room |
 | 4 | `GET /api/rooms/:roomId/ice-servers` | Room member | Return STUN/TURN ICE config (mints short-lived HMAC-SHA1 TURN credentials when `TURN_SHARED_SECRET` is set) |
-| 5 | `POST /api/rooms/:roomId/files` | Room member | Upload resume or shared file (validated MIME + magic bytes + size limit) |
-| 5 | `GET /api/rooms/:roomId/files` | Room member | List shared files authorized for caller |
-| 5 | `GET /api/rooms/:roomId/files/:fileId/download` | Room member | Authorized file download stream |
-| 5 | `DELETE /api/rooms/:roomId/files/:fileId` | Uploader / Interviewer | Delete file record + storage object |
+| 5 | `POST /api/rooms/:roomId/files` | Room member | Upload shared file (`PDF`, `DOCX`, `TXT`, `PNG`, `JPEG`) with magic-byte check; creates `file` chat message |
+| 5 | `POST /api/rooms/:roomId/resume` | **Candidate only** | Upload or replace active **PDF** resume; cleans up prior resume |
+| 5 | `GET /api/rooms/:roomId/files` | Room member | List shared file metadata + active resume (never exposes `storageKey`/local paths) |
+| 5 | `GET /api/rooms/:roomId/files/:fileId/download` | Room member | Stream file with `attachment`, `nosniff`, and `no-store` headers (scoped to `roomId`) |
+| 5 | `DELETE /api/rooms/:roomId/files/:fileId` | Uploader / Interviewer | Delete file record + storage object, emit `file:deleted` |
+| 5 | `PATCH /api/rooms/:roomId/preparation` | Role-scoped member | Candidate updates experience/skills/summary; interviewer updates optional `jobDescription` |
 | 7 | `POST /api/rooms/:roomId/questions/generate` | **Interviewer only** | Create async AI job for 10–15 personalized questions |
 | 7 | `GET /api/rooms/:roomId/questions` | **Interviewer only** | Retrieve generated questions |
 | 8 | `GET /api/rooms/:roomId/consent` | Room member | Read current dual-consent state |
@@ -81,6 +83,8 @@ Every Socket.io handshake validates the JWT access token and resolves `RoomMembe
 | `room:<roomId>` | `webrtc:ready` / `webrtc:offer` / `webrtc:answer` / `webrtc:ice-candidate` | Client ↔ Server → Peer | Validated, rate-limited, room-authorized WebRTC signaling relay (never logs SDP/ICE) |
 | `room:<roomId>` | `webrtc:leave` / `webrtc:peer-left` | Client → Server → Peer | Signals call exit or final-tab disconnect so remote peer clears video tile |
 | `room:<roomId>` | `media:state` | Client ↔ Server → Peer | Synchronized `{ audioEnabled, videoEnabled, screenSharing }` status (also seeded in `room:join` ack) |
+| `room:<roomId>` | `file:shared` / `file:deleted` / `file:resume-updated` | Server → Room | File metadata notifications only (never binary file bytes) |
+| `room:<roomId>` | `room:preparation-updated` | Server → Room | Syncs updated candidate profile context or interviewer job description |
 | `room:<roomId>` | `consent:updated` | Server → Room | Planned authoritative consent state changes (Module 8) |
 | `room:<roomId>` | `transcript:segment` | Server → Room | Planned ordered transcript updates (Module 8) |
 | `room:<roomId>:interviewer` | `ai:questions-ready` | Server → Interviewer | Planned generated questions notification (Module 7) |
