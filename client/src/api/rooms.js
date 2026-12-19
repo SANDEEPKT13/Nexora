@@ -31,3 +31,8 @@ export async function endInterviewRequest(roomId) {
   const response = await apiClient.post(`/rooms/${roomId}/end`);
   return response.data;
 }
+
+export async function getIceServersRequest(roomId) {
+  const response = await apiClient.get(`/rooms/${roomId}/ice-servers`);
+  return response.data;
+}

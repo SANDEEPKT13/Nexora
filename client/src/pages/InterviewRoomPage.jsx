@@ -9,7 +9,11 @@ import {
 } from '../api/rooms.js';
 import { createRoomSocket } from '../socket/socketClient.js';
 import { buildInviteUrl } from '../utils/inviteCode.js';
+import { useLocalMedia } from '../hooks/useLocalMedia.js';
+import { useWebRTC } from '../hooks/useWebRTC.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
+import { VideoTile } from '../components/VideoTile.jsx';
+import { PreJoinLobby } from '../components/PreJoinLobby.jsx';
 
 const ROOM_STATUS_BADGE = {
   waiting: { tone: 'checking', label: 'Waiting' },
@@ -22,6 +26,15 @@ const SOCKET_STATUS_BADGE = {
   connected: { tone: 'ok', label: 'Live' },
   reconnecting: { tone: 'degraded', label: 'Reconnecting' },
   disconnected: { tone: 'offline', label: 'Disconnected' },
+};
+
+const WEBRTC_STATUS_BADGE = {
+  idle: { tone: 'checking', label: 'Call Idle' },
+  connecting: { tone: 'checking', label: 'Call Connecting' },
+  connected: { tone: 'ok', label: 'Call Connected' },
+  reconnecting: { tone: 'degraded', label: 'Call Reconnecting' },
+  disconnected: { tone: 'offline', label: 'Call Disconnected' },
+  failed: { tone: 'offline', label: 'Call Failed' },
 };
 
 function makeClientMessageId() {
@@ -39,40 +52,6 @@ function formatMessageTime(isoDate) {
   });
 }
 
-function VideoSlot({ title, roleLabel, participant, isOnline, isSelf }) {
-  return (
-    <div className="relative flex aspect-video flex-col items-center justify-center rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
-      <div className="absolute top-3 left-3 flex items-center gap-2">
-        <span className="rounded-full border border-slate-700 bg-slate-950/80 px-2.5 py-0.5 text-[11px] font-medium text-slate-300">
-          {roleLabel}
-          {isSelf ? ' (You)' : ''}
-        </span>
-      </div>
-
-      <div className="absolute top-3 right-3">
-        {participant ? (
-          <StatusBadge
-            tone={isOnline ? 'ok' : 'offline'}
-            label={isOnline ? 'Online' : 'Offline'}
-          />
-        ) : (
-          <StatusBadge tone="checking" label="Waiting" />
-        )}
-      </div>
-
-      <div className="flex h-16 w-16 items-center justify-center rounded-full border border-slate-700 bg-slate-950 text-xl font-semibold text-sky-300">
-        {participant?.name ? participant.name.charAt(0).toUpperCase() : '?'}
-      </div>
-      <p className="mt-3 text-sm font-semibold text-white">
-        {participant?.name || title}
-      </p>
-      <p className="mt-1 text-center text-xs text-slate-500">
-        Audio &amp; video placeholder — WebRTC ships in Module 4
-      </p>
-    </div>
-  );
-}
-
 export function InterviewRoomPage() {
   const { roomId } = useParams();
   const navigate = useNavigate();
@@ -83,9 +62,15 @@ export function InterviewRoomPage() {
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState('');
 
+  const [socketInstance, setSocketInstance] = useState(null);
   const [socketState, setSocketState] = useState('connecting');
   const [onlineUserIds, setOnlineUserIds] = useState([]);
+  const [initialMediaStates, setInitialMediaStates] = useState({});
   const [peerTyping, setPeerTyping] = useState(null);
+
+  // Pre-join lobby gate: user previews camera/mic before entering the WebRTC call.
+  const [hasEnteredRoom, setHasEnteredRoom] = useState(false);
+  const [inCall, setInCall] = useState(false);
 
   const [draft, setDraft] = useState('');
   const [sending, setSending] = useState(false);
@@ -101,6 +86,30 @@ export function InterviewRoomPage() {
   const isTypingRef = useRef(false);
   const messagesEndRef = useRef(null);
 
+  const localMedia = useLocalMedia();
+  const isCompleted = room?.status === 'completed';
+
+  const webrtc = useWebRTC({
+    socket: socketInstance,
+    socketConnected: socketState === 'connected',
+    roomId: room?.id,
+    myRole: room?.myRole,
+    inCall,
+    isCompleted,
+    cameraStream: localMedia.cameraStream,
+    screenStream: localMedia.screenStream,
+    screenSharing: localMedia.screenSharing,
+    audioEnabled: localMedia.audioEnabled,
+    videoEnabled: localMedia.videoEnabled,
+    initialPeerMediaStates: initialMediaStates,
+  });
+
+  const releaseCallResources = useCallback(() => {
+    setInCall(false);
+    webrtc.closePeerConnection();
+    localMedia.stopAllMedia();
+  }, [webrtc, localMedia]);
+
   const syncRoomAndHistory = useCallback(async () => {
     const [roomData, messagesData] = await Promise.all([
       getRoomRequest(roomId),
@@ -108,6 +117,9 @@ export function InterviewRoomPage() {
     ]);
     setRoom(roomData.room);
     setMessages(messagesData.messages || []);
+    if (roomData.room?.status === 'completed') {
+      setHasEnteredRoom(true);
+    }
   }, [roomId]);
 
   useEffect(() => {
@@ -140,11 +152,15 @@ export function InterviewRoomPage() {
 
     const socket = createRoomSocket();
     socketRef.current = socket;
+    setSocketInstance(socket);
 
     const joinSocketRoom = () => {
       socket.emit('room:join', { roomId: room.id }, (response) => {
         if (response?.ok) {
           setOnlineUserIds(response.onlineUserIds || []);
+          if (response.mediaStates) {
+            setInitialMediaStates(response.mediaStates);
+          }
           setRoom((prev) =>
             prev && response.roomStatus
               ? { ...prev, status: response.roomStatus }
@@ -210,10 +226,17 @@ export function InterviewRoomPage() {
       if (payload?.roomId === room.id) {
         setRoom((prev) =>
           prev
-            ? { ...prev, status: 'completed', endedAt: payload.endedAt || new Date().toISOString() }
+            ? {
+                ...prev,
+                status: 'completed',
+                endedAt: payload.endedAt || new Date().toISOString(),
+              }
             : prev
         );
         setPeerTyping(null);
+        setInCall(false);
+        setHasEnteredRoom(true);
+        localMedia.stopAllMedia();
       }
     };
 
@@ -257,7 +280,10 @@ export function InterviewRoomPage() {
       socket.off('chat:typing', handleTyping);
       socket.disconnect();
       socketRef.current = null;
+      setSocketInstance(null);
     };
+    // Intentionally omit `localMedia` so toggling tracks never tears down the room socket.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [room?.id, user?.id]);
 
   // Keep chat pinned to the newest message.
@@ -277,7 +303,7 @@ export function InterviewRoomPage() {
 
   const emitTyping = (isTyping) => {
     const socket = socketRef.current;
-    if (!socket || !socket.connected || !room || room.status === 'completed') return;
+    if (!socket || !socket.connected || !room || isCompleted) return;
     if (isTypingRef.current === isTyping) return;
     isTypingRef.current = isTyping;
     socket.emit('chat:typing', { roomId: room.id, isTyping });
@@ -333,6 +359,33 @@ export function InterviewRoomPage() {
     );
   };
 
+  const handleJoinCall = async () => {
+    if (!localMedia.cameraStream) {
+      await localMedia.acquireMedia({ audio: true, video: true });
+    }
+    setHasEnteredRoom(true);
+    setInCall(true);
+  };
+
+  const handleJoinChatOnly = () => {
+    localMedia.stopAllMedia();
+    setHasEnteredRoom(true);
+    setInCall(false);
+  };
+
+  const handleToggleScreenShare = async () => {
+    if (localMedia.screenSharing) {
+      localMedia.stopScreenShare();
+    } else {
+      await localMedia.startScreenShare();
+    }
+  };
+
+  const handleLeaveRoom = () => {
+    releaseCallResources();
+    navigate('/dashboard');
+  };
+
   const handleCopyInvite = async () => {
     if (!room?.inviteCode) return;
     try {
@@ -350,6 +403,7 @@ export function InterviewRoomPage() {
     try {
       const data = await endInterviewRequest(room.id);
       setRoom(data.room);
+      releaseCallResources();
       setEndConfirmOpen(false);
     } catch (err) {
       setActionError(err.normalized?.message || 'Failed to end interview.');
@@ -391,8 +445,47 @@ export function InterviewRoomPage() {
 
   const roomBadge = ROOM_STATUS_BADGE[room.status] || ROOM_STATUS_BADGE.waiting;
   const socketBadge = SOCKET_STATUS_BADGE[socketState] || SOCKET_STATUS_BADGE.disconnected;
+  const webrtcBadge =
+    WEBRTC_STATUS_BADGE[webrtc.connectionState] || WEBRTC_STATUS_BADGE.idle;
   const isInterviewer = room.myRole === 'interviewer';
-  const isCompleted = room.status === 'completed';
+
+  const getParticipantMediaProps = (participant) => {
+    if (!participant) {
+      return {
+        stream: null,
+        isLocal: false,
+        isOnline: false,
+        audioEnabled: false,
+        videoEnabled: false,
+        screenSharing: false,
+      };
+    }
+
+    const isSelf = participant.userId === user?.id;
+    if (isSelf) {
+      return {
+        stream: inCall ? localMedia.activeVideoStream : null,
+        isLocal: true,
+        isOnline: onlineSet.has(participant.userId),
+        audioEnabled: localMedia.audioEnabled,
+        videoEnabled: localMedia.videoEnabled,
+        screenSharing: localMedia.screenSharing,
+      };
+    }
+
+    const remoteState = webrtc.peerMediaStates[participant.userId];
+    return {
+      stream: inCall ? webrtc.remoteStream : null,
+      isLocal: false,
+      isOnline: onlineSet.has(participant.userId),
+      audioEnabled: remoteState?.audioEnabled ?? true,
+      videoEnabled: remoteState?.videoEnabled ?? true,
+      screenSharing: remoteState?.screenSharing ?? false,
+    };
+  };
+
+  const interviewerMedia = getParticipantMediaProps(participantsByRole.interviewer);
+  const candidateMedia = getParticipantMediaProps(participantsByRole.candidate);
 
   return (
     <div className="min-h-screen px-4 py-5 sm:px-6 sm:py-6">
@@ -404,6 +497,7 @@ export function InterviewRoomPage() {
               <h1 className="truncate text-lg font-semibold text-white">{room.title}</h1>
               <StatusBadge tone={roomBadge.tone} label={roomBadge.label} />
               <StatusBadge tone={socketBadge.tone} label={socketBadge.label} />
+              {inCall ? <StatusBadge tone={webrtcBadge.tone} label={webrtcBadge.label} /> : null}
             </div>
             <p className="mt-1 text-xs text-slate-400">
               Target role: <span className="text-slate-200">{room.jobRole}</span> · Your role:{' '}
@@ -412,6 +506,15 @@ export function InterviewRoomPage() {
                 <>
                   {' '}
                   · Invite: <span className="font-mono text-slate-200">{room.inviteCode}</span>
+                </>
+              ) : null}
+              {inCall ? (
+                <>
+                  {' '}
+                  · ICE:{' '}
+                  <span className="text-slate-300">
+                    {webrtc.hasTurn ? 'STUN + TURN' : 'STUN only (local/direct)'}
+                  </span>
                 </>
               ) : null}
             </p>
@@ -430,7 +533,7 @@ export function InterviewRoomPage() {
 
             <button
               type="button"
-              onClick={() => navigate('/dashboard')}
+              onClick={handleLeaveRoom}
               className="cursor-pointer rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-200 transition hover:border-slate-500 hover:text-white"
             >
               Leave room
@@ -456,56 +559,122 @@ export function InterviewRoomPage() {
 
         {isCompleted ? (
           <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-200">
-            This interview has been completed. Chat is read-only and persisted message history
-            remains available.
+            This interview has been completed. Media streams are stopped, and chat is read-only.
           </div>
         ) : null}
 
         <div className="grid gap-5 lg:grid-cols-12">
-          {/* Left: Video Placeholders + AI Copilot Placeholder */}
+          {/* Left: Pre-Join Lobby OR Live Video Grid + Controls + AI Copilot Placeholder */}
           <div className="flex flex-col gap-5 lg:col-span-8">
-            <div className="grid gap-4 sm:grid-cols-2">
-              <VideoSlot
-                title="Waiting for interviewer"
-                roleLabel="Interviewer"
-                participant={participantsByRole.interviewer}
-                isOnline={
-                  participantsByRole.interviewer
-                    ? onlineSet.has(participantsByRole.interviewer.userId)
-                    : false
-                }
-                isSelf={participantsByRole.interviewer?.userId === user?.id}
+            {!hasEnteredRoom && !isCompleted ? (
+              <PreJoinLobby
+                room={room}
+                user={user}
+                localMedia={localMedia}
+                onJoinCall={handleJoinCall}
+                onJoinChatOnly={handleJoinChatOnly}
               />
-              <VideoSlot
-                title="Waiting for candidate to join"
-                roleLabel="Candidate"
-                participant={participantsByRole.candidate}
-                isOnline={
-                  participantsByRole.candidate
-                    ? onlineSet.has(participantsByRole.candidate.userId)
-                    : false
-                }
-                isSelf={participantsByRole.candidate?.userId === user?.id}
-              />
-            </div>
+            ) : (
+              <>
+                <div className="grid gap-4 sm:grid-cols-2">
+                  <VideoTile
+                    fallbackTitle="Waiting for interviewer"
+                    roleLabel="Interviewer"
+                    participant={participantsByRole.interviewer}
+                    {...interviewerMedia}
+                  />
+                  <VideoTile
+                    fallbackTitle="Waiting for candidate to join"
+                    roleLabel="Candidate"
+                    participant={participantsByRole.candidate}
+                    {...candidateMedia}
+                  />
+                </div>
 
-            {/* Media Control Placeholder */}
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/60 px-5 py-3.5">
-              <span className="text-xs text-slate-400">
-                Media controls (Mic, Camera, Screen Share) will be enabled in{' '}
-                <strong className="text-slate-200">Module 4 — WebRTC</strong>.
-              </span>
-              <div className="flex items-center gap-2">
-                {['Mic (Soon)', 'Camera (Soon)', 'Files (Module 5)'].map((label) => (
-                  <span
-                    key={label}
-                    className="rounded-lg border border-slate-800 bg-slate-950/70 px-3 py-1.5 text-[11px] text-slate-500"
-                  >
-                    {label}
+                {/* Media & Call Controls */}
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-800 bg-slate-900/70 px-4 py-3.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    {!isCompleted && !inCall ? (
+                      <button
+                        type="button"
+                        onClick={handleJoinCall}
+                        className="cursor-pointer rounded-lg bg-sky-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
+                      >
+                        Start audio/video
+                      </button>
+                    ) : null}
+
+                    {inCall ? (
+                      <>
+                        <button
+                          type="button"
+                          onClick={localMedia.toggleAudio}
+                          disabled={!localMedia.hasAudioTrack}
+                          className={`cursor-pointer rounded-lg border px-3.5 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                            localMedia.audioEnabled
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                              : 'border-rose-500/40 bg-rose-500/15 text-rose-200 hover:bg-rose-500/25'
+                          }`}
+                        >
+                          {localMedia.audioEnabled ? 'Mute mic' : 'Unmute mic'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={localMedia.toggleVideo}
+                          disabled={!localMedia.hasVideoTrack}
+                          className={`cursor-pointer rounded-lg border px-3.5 py-2 text-xs font-medium transition disabled:cursor-not-allowed disabled:opacity-40 ${
+                            localMedia.videoEnabled
+                              ? 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200 hover:bg-emerald-500/25'
+                              : 'border-slate-700 bg-slate-950 text-slate-300 hover:border-slate-500'
+                          }`}
+                        >
+                          {localMedia.videoEnabled ? 'Turn camera off' : 'Turn camera on'}
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleToggleScreenShare}
+                          className={`cursor-pointer rounded-lg border px-3.5 py-2 text-xs font-medium transition ${
+                            localMedia.screenSharing
+                              ? 'border-sky-400/50 bg-sky-500/20 text-sky-200 hover:bg-sky-500/30'
+                              : 'border-slate-700 bg-slate-950 text-slate-200 hover:border-sky-400/50'
+                          }`}
+                        >
+                          {localMedia.screenSharing ? 'Stop sharing' : 'Share screen'}
+                        </button>
+
+                        {(webrtc.connectionState === 'failed' ||
+                          webrtc.connectionState === 'disconnected' ||
+                          webrtc.connectionState === 'reconnecting') &&
+                        !isCompleted ? (
+                          <button
+                            type="button"
+                            onClick={webrtc.reconnectCall}
+                            className="cursor-pointer rounded-lg border border-amber-400/40 bg-amber-500/15 px-3.5 py-2 text-xs font-medium text-amber-200 transition hover:bg-amber-500/25"
+                          >
+                            Reconnect call
+                          </button>
+                        ) : null}
+                      </>
+                    ) : null}
+                  </div>
+
+                  <span className="text-[11px] text-slate-500">
+                    Files (Module 5) · AI Consent &amp; STT (Module 8)
                   </span>
-                ))}
-              </div>
-            </div>
+                </div>
+
+                {localMedia.mediaError || webrtc.webrtcError ? (
+                  <div
+                    role="alert"
+                    className="rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-2.5 text-xs text-amber-200"
+                  >
+                    {localMedia.mediaError || webrtc.webrtcError}
+                  </div>
+                ) : null}
+              </>
+            )}
 
             {/* AI Copilot Placeholder (role-aware) */}
             {isInterviewer ? (
@@ -522,10 +691,8 @@ export function InterviewRoomPage() {
                   AI Interview Copilot
                 </h2>
                 <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
-                  Your socket has been verified on the private{' '}
-                  <code className="text-sky-300">interviewer</code> channel. Tailored questions,
-                  consent-gated transcripts, live answer evaluations, and follow-up suggestions
-                  will appear here in future modules. Candidates cannot access this channel.
+                  Tailored questions, consent-gated transcripts, live answer evaluations, and
+                  follow-up suggestions will appear here in later modules.
                 </p>
               </div>
             ) : (
@@ -534,15 +701,14 @@ export function InterviewRoomPage() {
                   Privacy &amp; Consent Notice
                 </p>
                 <p className="mt-2 text-sm leading-relaxed text-slate-300">
-                  No audio recording, speech transcription, or AI evaluation is active. Starting
-                  in Module 8, explicit dual consent will be required before any AI assistance
-                  begins.
+                  Media flows directly peer-to-peer via WebRTC. No recording, transcription, or
+                  AI evaluation is active. Explicit dual consent is required in Module 8.
                 </p>
               </div>
             )}
           </div>
 
-          {/* Right: Real-Time Chat Panel */}
+          {/* Right: Real-Time Chat Panel (works before, during, and after the call) */}
           <aside className="flex h-[540px] flex-col rounded-2xl border border-slate-800 bg-slate-900/80 lg:col-span-4 lg:h-[600px]">
             <div className="flex items-center justify-between border-b border-slate-800 px-5 py-3.5">
               <div>
@@ -596,13 +762,8 @@ export function InterviewRoomPage() {
               <div ref={messagesEndRef} />
             </div>
 
-            <form
-              onSubmit={handleSendMessage}
-              className="border-t border-slate-800 p-3.5"
-            >
-              {chatError ? (
-                <p className="mb-2 text-xs text-rose-300">{chatError}</p>
-              ) : null}
+            <form onSubmit={handleSendMessage} className="border-t border-slate-800 p-3.5">
+              {chatError ? <p className="mb-2 text-xs text-rose-300">{chatError}</p> : null}
               <div className="flex gap-2">
                 <input
                   type="text"
@@ -643,8 +804,8 @@ export function InterviewRoomPage() {
           <div className="w-full max-w-sm rounded-2xl border border-slate-700 bg-slate-900 p-6 shadow-2xl">
             <h2 className="text-lg font-semibold text-white">End this interview?</h2>
             <p className="mt-2 text-sm text-slate-400">
-              This marks the room as completed and disables new chat messages for both
-              participants. Message history will remain accessible.
+              This ends the call for both participants, stops cameras and microphones, and makes
+              chat read-only.
             </p>
             <div className="mt-6 flex justify-end gap-2">
               <button
