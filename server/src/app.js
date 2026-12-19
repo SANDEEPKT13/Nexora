@@ -4,6 +4,7 @@ import helmet from 'helmet';
 import cookieParser from 'cookie-parser';
 import { createHealthRouter } from './routes/health.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
+import { createRoomsRouter } from './modules/rooms/rooms.routes.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
 /**
@@ -41,6 +42,7 @@ export function createApp(config) {
 
   app.use('/api/health', createHealthRouter({ nodeEnv: config.NODE_ENV }));
   app.use('/api/auth', createAuthRouter(config));
+  app.use('/api/rooms', createRoomsRouter(config));
 
   app.use(notFoundHandler);
   app.use(createErrorHandler({ isProduction: config.isProduction }));

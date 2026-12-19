@@ -1,13 +1,20 @@
+import http from 'node:http';
 import { env } from './config/env.js';
 import { connectDatabase, disconnectDatabase } from './config/db.js';
 import { createApp } from './app.js';
+import { createSocketServer } from './sockets/index.js';
 
 /**
  * Application entrypoint: validates config (on import), connects MongoDB,
- * starts the HTTP listener, and wires graceful shutdown hooks.
+ * attaches Socket.io to the shared HTTP server, and wires graceful shutdown.
  */
 async function startServer() {
   const app = createApp(env);
+  const httpServer = http.createServer(app);
+  const io = createSocketServer(httpServer, env);
+
+  // Expose io on app.locals so REST controllers (join/end) can broadcast room events.
+  app.locals.io = io;
 
   try {
     await connectDatabase(env.MONGODB_URI);
@@ -23,20 +30,21 @@ async function startServer() {
     );
   }
 
-  const server = app.listen(env.PORT, () => {
+  httpServer.listen(env.PORT, () => {
     console.log(
-      `[server] NEXORA API listening on http://localhost:${env.PORT} (${env.NODE_ENV})`
+      `[server] NEXORA API + Socket.io listening on http://localhost:${env.PORT} (${env.NODE_ENV})`
     );
   });
 
-  // Cleanly stop accepting new requests and close DB connections on exit signals.
+  // Cleanly stop accepting new requests/sockets and close DB connections on exit signals.
   let isShuttingDown = false;
   const shutdown = async (signal) => {
     if (isShuttingDown) return;
     isShuttingDown = true;
     console.log(`[server] Received ${signal}, shutting down gracefully...`);
 
-    server.close(async () => {
+    io.close();
+    httpServer.close(async () => {
       try {
         await disconnectDatabase();
         process.exit(0);
@@ -46,7 +54,6 @@ async function startServer() {
       }
     });
 
-    // Force exit if connections hang past timeout.
     setTimeout(() => {
       console.error('[server] Forced shutdown after timeout');
       process.exit(1);

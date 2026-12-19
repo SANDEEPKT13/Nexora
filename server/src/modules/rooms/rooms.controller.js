@@ -1,0 +1,105 @@
+import {
+  createRoom,
+  endInterview,
+  getRoomForMember,
+  getRoomMessages,
+  joinRoomByInviteCode,
+  listUserRooms,
+} from './rooms.service.js';
+import { messagesQuerySchema } from './rooms.validation.js';
+import { AppError } from '../../utils/AppError.js';
+import { roomChannelName } from '../../sockets/channels.js';
+
+export function createRoomsController() {
+  return {
+    async create(req, res, next) {
+      try {
+        const room = await createRoom(req.body, req.user);
+        return res.status(201).json({ room });
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async list(req, res, next) {
+      try {
+        const rooms = await listUserRooms(req.user);
+        return res.status(200).json({ rooms });
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async join(req, res, next) {
+      try {
+        const { room, newlyJoined } = await joinRoomByInviteCode(
+          req.body.inviteCode,
+          req.user
+        );
+
+        // Notify an already-waiting interviewer in real time when the candidate joins.
+        const io = req.app.locals.io;
+        if (newlyJoined && io) {
+          io.to(roomChannelName(room.id)).emit('room:updated', {
+            roomId: room.id,
+            status: room.status,
+            participants: room.participants,
+            participantCount: room.participantCount,
+          });
+        }
+
+        return res.status(200).json({ room, newlyJoined });
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async getById(req, res, next) {
+      try {
+        const room = await getRoomForMember(req.params.roomId, req.user);
+        return res.status(200).json({ room });
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async listMessages(req, res, next) {
+      try {
+        const parsed = messagesQuerySchema.safeParse(req.query);
+        if (!parsed.success) {
+          return next(
+            new AppError(400, 'VALIDATION_ERROR', 'Invalid messages query parameters')
+          );
+        }
+
+        const messages = await getRoomMessages(
+          req.params.roomId,
+          req.user,
+          parsed.data.limit
+        );
+        return res.status(200).json({ messages });
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async end(req, res, next) {
+      try {
+        const room = await endInterview(req.params.roomId, req.user);
+
+        const io = req.app.locals.io;
+        if (io) {
+          io.to(roomChannelName(room.id)).emit('room:ended', {
+            roomId: room.id,
+            status: room.status,
+            endedAt: room.endedAt,
+          });
+        }
+
+        return res.status(200).json({ room });
+      } catch (err) {
+        return next(err);
+      }
+    },
+  };
+}
