@@ -52,10 +52,11 @@ flowchart LR
 1. User authenticates via `server/` and receives a short-lived JWT access token plus an HTTP-only, secure refresh cookie (rotated on each refresh, revocable in MongoDB).
 2. Every room REST request and Socket.io handshake/event verifies room membership and resolves the user's **role in that specific room** (`interviewer` or `candidate`).
 
-### 2. Peer-to-Peer Interview Room
-1. Authorized participants join `room:<roomId>` on Socket.io.
-2. Only verified interviewers are additionally joined to `room:<roomId>:interviewer`.
-3. WebRTC SDP offers/answers and ICE candidates flow through `server/` signaling; media flows directly peer-to-peer (or via TURN when NAT traversal requires it).
+### 2. Peer-to-Peer Interview Room & WebRTC Media (Modules 3–4)
+1. Authorized participants join `room:<roomId>` on Socket.io. Only verified interviewers are additionally joined to `room:<roomId>:interviewer`.
+2. Clients fetch ICE servers from authenticated `GET /api/rooms/:roomId/ice-servers`. When `TURN_SHARED_SECRET` is set (e.g., `coturn --use-auth-secret`), the server mints short-lived HMAC-SHA1 credentials so permanent TURN secrets never ship to the browser.
+3. Signaling (`webrtc:ready`, `webrtc:offer`, `webrtc:answer`, `webrtc:ice-candidate`, `media:state`) flows through `server/` with Zod validation, rate limits, and strict room-membership checks — **SDP/ICE payloads are never logged**, and media flows directly peer-to-peer (or via TURN when strict NATs require relay).
+4. Clients use the **Perfect Negotiation** pattern (`candidate` polite, `interviewer` impolite) to eliminate offer collisions, queue early ICE candidates until `remoteDescription` is set, swap camera ↔ screen share via `RTCRtpSender.replaceTrack()`, and trigger ICE restarts on stalled/failed connections.
 
 ### 3. Consent-Gated Audio Capture & Transcription (Module 8)
 1. Both participants explicitly grant consent; `server/` persists the authoritative consent state machine.

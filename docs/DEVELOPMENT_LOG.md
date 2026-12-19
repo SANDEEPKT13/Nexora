@@ -109,3 +109,27 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
   - `client/` production build (`npm run build`): succeeded in 4.37s (`index.html` `0.48 kB`, CSS `29.01 kB`, JS `334.15 kB`).
 - **Docs Updated:** `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
 - **Next Step:** Awaiting approval to plan and implement **Module 4: WebRTC Audio/Video Communication and Connection Handling**.
+
+---
+
+## 2026-12-19 — Module 4: WebRTC Peer-to-Peer Communication (Complete)
+
+- **Status:** Implemented and verified via automated server/signaling tests and frontend production build. Waiting for user approval before starting Module 5.
+- **Zero new dependencies:** Uses native browser WebRTC APIs (`RTCPeerConnection`, `getUserMedia`, `getDisplayMedia`, `replaceTrack`), existing Socket.io connection, and Node `node:crypto`.
+- **Backend Additions (`server/`):**
+  - Config ([server/src/config/env.js](server/src/config/env.js) & `.env.example`): `STUN_URLS`, `TURN_URLS`, `TURN_SHARED_SECRET` (preferred ephemeral HMAC-SHA1), `TURN_CREDENTIAL_TTL_SECONDS`, and optional static `TURN_USERNAME`/`TURN_CREDENTIAL` fallback kept strictly server-side.
+  - [server/src/utils/iceConfig.js](server/src/utils/iceConfig.js): `buildIceServers(config, userId)` mints time-limited coturn-compatible HMAC-SHA1 credentials without exposing the shared secret.
+  - Added member-only endpoint `GET /api/rooms/:roomId/ice-servers` in `rooms.controller.js` / `rooms.routes.js`.
+  - Extended [server/src/sockets/index.js](server/src/sockets/index.js) with Zod-validated, rate-limited, room-authorized signaling events (`webrtc:ready`, `webrtc:offer`, `webrtc:answer`, `webrtc:ice-candidate`, `webrtc:leave`, `media:state`) and room-scoped `mediaStates` snapshot on `room:join` + `webrtc:peer-left` on leave/final-tab disconnect. SDP/ICE payloads are never logged.
+- **Frontend Additions (`client/`):**
+  - Added `getIceServersRequest()` in `api/rooms.js`.
+  - Created reusable hooks: `hooks/useLocalMedia.js` (duplicate-stream guard, audio-only fallback, error mapping, screen sharing with native `ended` listener auto-restoring camera, guaranteed cleanup on unmount) and `hooks/useWebRTC.js` (Perfect Negotiation with `candidate` polite / `interviewer` impolite, ICE candidate queueing before `remoteDescription`, `replaceTrack()` screen-share swap, ICE restart on failed/stalled connections, media-state sync, full listener/PC teardown).
+  - Created `components/VideoTile.jsx` (local `<video>` always `muted` to prevent feedback, mirrored local camera disabled during screen share, avatar fallback, mic/cam/screen badges) and `components/PreJoinLobby.jsx` (live preview, permission check, chat-only fallback).
+  - Upgraded `pages/InterviewRoomPage.jsx` to integrate pre-join lobby, live WebRTC grid, mic/cam/screen-share/reconnect controls, call-state badge, and guaranteed track release on leave / end interview / remote `room:ended` while preserving Module 3 chat and role isolation.
+- **Actual Test Results:**
+  - `server/` test suite (`npm test`): **25/25 passed, 0 failed, 0 warnings** (6.20s) — Modules 1–3 all remain green plus 3 new WebRTC suites (HMAC-SHA1 TURN credential minting without secret leak, member-only `GET /api/rooms/:roomId/ice-servers` with `403` for outsiders, SDP/ICE/media-state relay + cross-room isolation + invalid payload `VALIDATION_ERROR` + `webrtc:peer-left` + post-completion `ROOM_COMPLETED` block).
+  - `client/` production build (`npm run build`): succeeded in 4.06s (`index.html` `0.48 kB`, CSS `33.03 kB`, JS `352.98 kB`).
+- **Known Limitations:**
+  - Real media streaming (two cameras/mics, echo cancellation, screen share picker, OS permission prompts) requires manual testing in real browsers; automated tests verify server signaling, authorization, and ICE credential logic only.
+  - Local same-machine/LAN calls succeed with **STUN only**; calls across **strict/symmetric NATs or corporate firewalls require a configured TURN server** (`TURN_URLS` + `TURN_SHARED_SECRET`).
+- **Next Step:** Awaiting approval to plan and implement **Module 5: Secure File Sharing and Resume Uploads**.

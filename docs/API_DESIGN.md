@@ -1,6 +1,6 @@
 # NEXORA 2.0 — API & Real-Time Contract Design
 
-> **Status:** Modules 1–3 endpoints and Socket.io events are **implemented**. Module 4+ entries remain target contracts.
+> **Status:** Modules 1–4 endpoints and Socket.io events are **implemented**. Module 5+ entries remain target contracts.
 
 ## Architectural Gateway Rule
 
@@ -38,6 +38,7 @@ Success responses return JSON resource objects or `{ data, meta }`. Error respon
 | 3 | `GET /api/rooms/:roomId` | Room member | Fetch room details, participants, caller's per-room role (`inviteCode` interviewer-only) |
 | 3 | `GET /api/rooms/:roomId/messages` | Room member | Fetch persisted chat history (`?limit=1..200`, default `100`, chronological) |
 | 3 | `POST /api/rooms/:roomId/end` | **Interviewer only** | Transition room to `completed`, broadcast `room:ended` to room |
+| 4 | `GET /api/rooms/:roomId/ice-servers` | Room member | Return STUN/TURN ICE config (mints short-lived HMAC-SHA1 TURN credentials when `TURN_SHARED_SECRET` is set) |
 | 5 | `POST /api/rooms/:roomId/files` | Room member | Upload resume or shared file (validated MIME + magic bytes + size limit) |
 | 5 | `GET /api/rooms/:roomId/files` | Room member | List shared files authorized for caller |
 | 5 | `GET /api/rooms/:roomId/files/:fileId/download` | Room member | Authorized file download stream |
@@ -77,7 +78,9 @@ Every Socket.io handshake validates the JWT access token and resolves `RoomMembe
 | `room:<roomId>` | `chat:send` / `chat:message` | Client → Server (ack) → Room | Zod-validated, rate-limited, MongoDB-persisted, idempotent via `clientMessageId` |
 | `room:<roomId>` | `chat:typing` | Client → Server → Peer | Rate-limited typing indicator relayed only to peer in same room |
 | `room:<roomId>:interviewer` | `copilot:subscribe-check` | Client → Server (ack) | Guarded placeholder verifying interviewer-only access (`INTERVIEWER_ONLY` for candidates) |
-| `room:<roomId>` | `webrtc:offer` / `webrtc:answer` / `webrtc:ice-candidate` | Client ↔ Server → Peer | Planned WebRTC signaling relay (Module 4) |
+| `room:<roomId>` | `webrtc:ready` / `webrtc:offer` / `webrtc:answer` / `webrtc:ice-candidate` | Client ↔ Server → Peer | Validated, rate-limited, room-authorized WebRTC signaling relay (never logs SDP/ICE) |
+| `room:<roomId>` | `webrtc:leave` / `webrtc:peer-left` | Client → Server → Peer | Signals call exit or final-tab disconnect so remote peer clears video tile |
+| `room:<roomId>` | `media:state` | Client ↔ Server → Peer | Synchronized `{ audioEnabled, videoEnabled, screenSharing }` status (also seeded in `room:join` ack) |
 | `room:<roomId>` | `consent:updated` | Server → Room | Planned authoritative consent state changes (Module 8) |
 | `room:<roomId>` | `transcript:segment` | Server → Room | Planned ordered transcript updates (Module 8) |
 | `room:<roomId>:interviewer` | `ai:questions-ready` | Server → Interviewer | Planned generated questions notification (Module 7) |
