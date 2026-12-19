@@ -1,6 +1,6 @@
 # NEXORA 2.0 — Database Design (Target Schema Blueprint)
 
-> **Status:** Planning blueprint — Mongoose models are **not** implemented yet. Models are created strictly in the module that needs them (starting in Module 2).
+> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, and `messages` are **implemented** (Modules 2–3). Remaining collections are planned blueprints for Modules 5–10.
 
 ## Design Principles
 
@@ -24,21 +24,25 @@
 - `createdAt`
 - **Invariant:** Reusing an already-rotated token revokes the entire `familyId`.
 
-### 3. `rooms` (Module 3)
-- `_id`, `title`, `jobRole`, `experienceLevel`, `status` (`scheduled` | `active` | `ended` | `archived`)
-- `createdBy` (ref `users`), `joinCodeHash` or signed invite token metadata
-- `scheduledAt`, `startedAt`, `endedAt`, `createdAt`, `updatedAt`
+### 3. `interviewrooms` (`InterviewRoom` — Implemented in Module 3)
+- `_id`, `title`, `jobRole`, `inviteCode` (unique, uppercase random `NX-XXXX-XXXX`, indexed)
+- `createdBy` (ref `users`, indexed), `candidateId` (ref `users`, default `null`, indexed — atomic seat claim!)
+- `maxParticipants` (immutable `2`), `status` (`waiting` | `active` | `completed`, indexed)
+- `startedAt`, `endedAt`, `endedBy` (ref `users`), `createdAt`, `updatedAt`
+- **Concurrency invariant:** Joining executes an atomic `findOneAndUpdate({ _id, status: { $ne: 'completed' }, candidateId: null, createdBy: { $ne: userId } }, ...)` so standalone MongoDB enforces the 2-participant cap under concurrent joins without multi-document transactions.
 
-### 4. `room_memberships` (Module 2–3)
-- `_id`, `roomId` (ref `rooms`), `userId` (ref `users`), `role` (`interviewer` | `candidate`)
-- `joinedAt`, `leftAt`, `status` (`invited` | `active` | `removed`)
-- Unique compound index: `{ roomId: 1, userId: 1 }`
-- **Invariant:** Max 1 active interviewer and 1 active candidate for 1:1 interview rooms (enforced server-side).
+### 4. `roommemberships` (`RoomMembership` — Implemented in Module 3)
+- `_id`, `roomId` (ref `interviewrooms`, indexed), `userId` (ref `users`, indexed), `role` (`interviewer` | `candidate`), `joinedAt`
+- `createdAt`, `updatedAt`
+- Unique compound indexes:
+  - `{ roomId: 1, userId: 1 }` — prevents duplicate memberships
+  - `{ roomId: 1, role: 1 }` — enforces max 1 interviewer and 1 candidate per room at DB level
 
-### 5. `messages` (Module 3)
-- `_id`, `roomId` (ref `rooms`, indexed), `senderId` (ref `users`), `content` (validated/bounded)
-- `createdAt`
-- Compound index: `{ roomId: 1, createdAt: 1 }`
+### 5. `messages` (`Message` — Implemented in Module 3)
+- `_id`, `roomId` (ref `interviewrooms`, indexed), `senderId` (ref `users`), `senderRole` (`interviewer` | `candidate`)
+- `clientMessageId` (required string for idempotent retries), `content` (trimmed, 1..2000 chars), `createdAt`
+- Unique compound index: `{ roomId: 1, senderId: 1, clientMessageId: 1 }` — prevents duplicate persisted messages
+- Query index: `{ roomId: 1, createdAt: 1, _id: 1 }` — deterministic chronological history
 
 ### 6. `files` (Module 5)
 - `_id`, `roomId` (ref `rooms`, indexed), `uploadedBy` (ref `users`), `purpose` (`resume` | `shared`)

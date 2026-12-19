@@ -2,7 +2,7 @@
 
 AI-powered 1:1 human-to-human interview and collaboration platform with consent-gated, real-time AI assistance.
 
-> **Current Status:** **Module 2 (Authentication & Authorization)** implemented — awaiting review/approval before starting Module 3 (Private Interview Rooms, Per-Room Roles, Socket.io Signaling & Chat).
+> **Current Status:** **Module 3 (Private Interview Rooms & Real-Time Chat)** implemented — awaiting review/approval before starting Module 4 (WebRTC Audio/Video Communication).
 
 ## Repository Structure
 

@@ -1,6 +1,6 @@
 # NEXORA 2.0 — API & Real-Time Contract Design
 
-> **Status:** Target API blueprint — only health endpoints are built in Module 1. Feature routes and Socket.io events are implemented strictly in their assigned modules.
+> **Status:** Modules 1–3 endpoints and Socket.io events are **implemented**. Module 4+ entries remain target contracts.
 
 ## Architectural Gateway Rule
 
@@ -32,12 +32,12 @@ Success responses return JSON resource objects or `{ data, meta }`. Error respon
 | 2 | `POST /api/auth/refresh` | Refresh cookie | Rotate refresh token (reuse revokes family) + issue new access token |
 | 2 | `POST /api/auth/logout` | Auth / Cookie | Revoke current refresh token and clear cookie |
 | 2 | `GET /api/auth/me` | Access JWT | Return authenticated user profile |
-| 3 | `POST /api/rooms` | Access JWT | Create private 1:1 room (creator assigned `interviewer` or chosen role) |
-| 3 | `GET /api/rooms` | Access JWT | List rooms where user holds a `RoomMembership` |
-| 3 | `GET /api/rooms/:roomId` | Room member | Fetch room details + caller's per-room role |
-| 3 | `POST /api/rooms/:roomId/invite` | Interviewer | Create/rotate invite token for candidate |
-| 3 | `POST /api/rooms/join` | Access JWT | Join room via valid invite token |
-| 3 | `GET /api/rooms/:roomId/messages` | Room member | Paginated chat history |
+| 3 | `POST /api/rooms` | Access JWT | Create private 1:1 room (`status: "waiting"`); creator assigned `interviewer` |
+| 3 | `GET /api/rooms` | Access JWT | List rooms where user holds a `RoomMembership` (`inviteCode` returned only to interviewer) |
+| 3 | `POST /api/rooms/join` | Access JWT | Join room via `inviteCode` (atomic 2-participant cap; idempotent for existing members) |
+| 3 | `GET /api/rooms/:roomId` | Room member | Fetch room details, participants, caller's per-room role (`inviteCode` interviewer-only) |
+| 3 | `GET /api/rooms/:roomId/messages` | Room member | Fetch persisted chat history (`?limit=1..200`, default `100`, chronological) |
+| 3 | `POST /api/rooms/:roomId/end` | **Interviewer only** | Transition room to `completed`, broadcast `room:ended` to room |
 | 5 | `POST /api/rooms/:roomId/files` | Room member | Upload resume or shared file (validated MIME + magic bytes + size limit) |
 | 5 | `GET /api/rooms/:roomId/files` | Room member | List shared files authorized for caller |
 | 5 | `GET /api/rooms/:roomId/files/:fileId/download` | Room member | Authorized file download stream |
@@ -71,14 +71,18 @@ Every Socket.io handshake validates the JWT access token and resolves `RoomMembe
 ### Core Events
 | Channel | Event | Direction | Purpose |
 | :--- | :--- | :--- | :--- |
-| `room:<roomId>` | `room:presence` | Server → Client | Join/leave/connection status |
-| `room:<roomId>` | `webrtc:offer` / `webrtc:answer` / `webrtc:ice-candidate` | Client ↔ Server → Peer | WebRTC signaling relay |
-| `room:<roomId>` | `chat:send` / `chat:message` | Client → Server → Room | Validated real-time chat |
-| `room:<roomId>` | `consent:updated` | Server → Room | Authoritative consent state changes (immediate AI stop signal on revoke) |
-| `room:<roomId>` | `transcript:segment` | Server → Room | Ordered finalized/failed transcript updates |
-| `room:<roomId>:interviewer` | `ai:questions-ready` | Server → Interviewer | Notification that generated questions are ready |
-| `room:<roomId>:interviewer` | `ai:evaluation-result` | Server → Interviewer | Live evaluation score, evidence & follow-up suggestions |
-| `room:<roomId>:interviewer` | `ai:job-status` | Server → Interviewer | Job progress/error updates for interviewer actions |
+| `room:<roomId>` | `room:join` / `room:leave` | Client → Server (ack) | Verifies `RoomMembership` in MongoDB; joins shared channel (and interviewer channel strictly for interviewers) |
+| `room:<roomId>` | `presence:update` | Server → Room | Online participant `userId[]` list (multi-tab aware via socket-set tracking) |
+| `room:<roomId>` | `room:updated` / `room:ended` | Server → Room | Real-time status/participant changes and interview termination |
+| `room:<roomId>` | `chat:send` / `chat:message` | Client → Server (ack) → Room | Zod-validated, rate-limited, MongoDB-persisted, idempotent via `clientMessageId` |
+| `room:<roomId>` | `chat:typing` | Client → Server → Peer | Rate-limited typing indicator relayed only to peer in same room |
+| `room:<roomId>:interviewer` | `copilot:subscribe-check` | Client → Server (ack) | Guarded placeholder verifying interviewer-only access (`INTERVIEWER_ONLY` for candidates) |
+| `room:<roomId>` | `webrtc:offer` / `webrtc:answer` / `webrtc:ice-candidate` | Client ↔ Server → Peer | Planned WebRTC signaling relay (Module 4) |
+| `room:<roomId>` | `consent:updated` | Server → Room | Planned authoritative consent state changes (Module 8) |
+| `room:<roomId>` | `transcript:segment` | Server → Room | Planned ordered transcript updates (Module 8) |
+| `room:<roomId>:interviewer` | `ai:questions-ready` | Server → Interviewer | Planned generated questions notification (Module 7) |
+| `room:<roomId>:interviewer` | `ai:evaluation-result` | Server → Interviewer | Planned live evaluation & follow-ups (Module 9) |
+| `room:<roomId>:interviewer` | `ai:job-status` | Server → Interviewer | Planned job progress/error updates (Modules 6–10) |
 
 ---
 

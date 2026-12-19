@@ -83,3 +83,29 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
   - `client/` production build (`npm run build`): succeeded in 2.65s (`index.html`, `20.46 kB` CSS, `267.61 kB` JS); verified zero `localStorage`, `JWT_ACCESS_SECRET`, or `mongodb://` strings in bundle.
   - Live MongoDB verification used isolated `nexora_auth_test` database and dropped it in test teardown.
 - **Next Step:** Awaiting approval to plan and implement **Module 3: Private Interview Rooms, Per-Room Roles, Socket.io Signaling & Real-Time Chat**.
+
+---
+
+## 2026-12-19 — Module 3: Private Interview Rooms and Real-Time Chat (Complete)
+
+- **Status:** Implemented and verified locally against live MongoDB and real WebSocket clients. Waiting for user approval before starting Module 4.
+- **Backend Additions (`server/`):**
+  - Dependencies: `socket.io` (runtime), `socket.io-client` (devDependency for integration tests) — **0 vulnerabilities**.
+  - Models: `interviewRoom.model.js` (`waiting` | `active` | `completed`, `inviteCode`, atomic `candidateId` seat lock, `maxParticipants: 2`), `roomMembership.model.js` (per-room `interviewer` | `candidate`, unique indexes on `{ roomId, userId }` and `{ roomId, role }`), `message.model.js` (unique idempotency index on `{ roomId, senderId, clientMessageId }`).
+  - Rooms module: `modules/rooms/rooms.validation.js`, `rooms.service.js`, `rooms.controller.js`, `rooms.routes.js` mounted at `/api/rooms`.
+  - Socket.io server: `sockets/channels.js`, `sockets/presenceStore.js` (multi-tab aware), `sockets/socketRateLimit.js` (in-memory sliding window), `sockets/socketAuth.js` (JWT handshake verification with `TOKEN_EXPIRED` error code), `sockets/index.js` (`room:join`, `room:leave`, `chat:send`, `chat:typing`, `copilot:subscribe-check`, `emitToInterviewers`).
+  - Updated `server/src/app.js` (mounted `/api/rooms`) and `server/src/server.js` (shared `http.createServer(app)` + Socket.io + graceful shutdown).
+- **Frontend Additions (`client/`):**
+  - Dependency: `socket.io-client` — **0 vulnerabilities**.
+  - `api/rooms.js`, `socket/socketClient.js` (dynamic `auth` callback reading latest in-memory access token on reconnect), `utils/inviteCode.js`.
+  - Updated `DashboardPage.jsx` with **Create Interview**, **Join Interview**, and **Your Interviews** sections (with copy invite link for interviewers).
+  - Added `JoinRoomPage.jsx` (`/join/:inviteCode`) and `InterviewRoomPage.jsx` (`/rooms/:roomId`) with video placeholders, real-time participant presence, chat history/timestamps/typing indicators, reconnection resync, interviewer-only AI copilot placeholder vs. candidate privacy notice, copy invite link, leave room, and confirmable end-interview modal (interviewer only).
+  - Updated `App.jsx` with protected `/join/:inviteCode` and `/rooms/:roomId` routes.
+- **Actual Test Results:**
+  - `server/` test suite (`npm test`): **22/22 passed, 0 failed, 0 warnings** (7.41s):
+    - `auth.test.js`: 8/8 passed (Module 2 preserved).
+    - `health.test.js`: 9/9 passed (Module 1 preserved).
+    - `rooms.test.js`: 5/5 passed (roles + `inviteCode` hidden from candidate + idempotent rejoin, 5-way concurrent join race allowing strictly 1 winner + 4 `409 ROOM_FULL`, unauthenticated socket & non-member REST/socket rejection, real-time chat + retry dedupe + cross-room isolation + typing + disconnect presence, interviewer-only channel isolation + interviewer-only end interview + post-completion chat block).
+  - `client/` production build (`npm run build`): succeeded in 4.37s (`index.html` `0.48 kB`, CSS `29.01 kB`, JS `334.15 kB`).
+- **Docs Updated:** `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
+- **Next Step:** Awaiting approval to plan and implement **Module 4: WebRTC Audio/Video Communication and Connection Handling**.
