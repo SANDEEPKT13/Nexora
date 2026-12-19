@@ -6,6 +6,7 @@ import {
   joinRoomByInviteCode,
   listUserRooms,
   requireRoomMembership,
+  updateRoomPreparation,
 } from './rooms.service.js';
 import { messagesQuerySchema } from './rooms.validation.js';
 import { AppError } from '../../utils/AppError.js';
@@ -109,6 +110,28 @@ export function createRoomsController(config) {
         await requireRoomMembership(req.params.roomId, req.user._id);
         const iceConfig = buildIceServers(config, req.user._id);
         return res.status(200).json(iceConfig);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async updatePreparation(req, res, next) {
+      try {
+        const result = await updateRoomPreparation(
+          req.params.roomId,
+          req.user,
+          req.body
+        );
+
+        const io = req.app.locals.io;
+        if (io) {
+          io.to(roomChannelName(result.roomId)).emit('room:preparation-updated', {
+            roomId: result.roomId,
+            preparation: result.preparation,
+          });
+        }
+
+        return res.status(200).json(result);
       } catch (err) {
         return next(err);
       }

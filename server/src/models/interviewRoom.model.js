@@ -1,6 +1,15 @@
 import mongoose from 'mongoose';
 
 export const ROOM_STATUSES = Object.freeze(['waiting', 'active', 'completed']);
+export const EXPERIENCE_LEVELS = Object.freeze([
+  '',
+  'intern',
+  'junior',
+  'mid',
+  'senior',
+  'staff',
+  'lead',
+]);
 export const MAX_ROOM_PARTICIPANTS = 2;
 
 /**
@@ -69,6 +78,40 @@ const interviewRoomSchema = new mongoose.Schema(
       type: mongoose.Schema.Types.ObjectId,
       ref: 'User',
       default: null,
+    },
+    // Module 5 — Active candidate resume & interview preparation context
+    // persisted for future AI question generation (Module 7).
+    activeResumeFileId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'File',
+      default: null,
+    },
+    preparation: {
+      candidateExperienceLevel: {
+        type: String,
+        enum: EXPERIENCE_LEVELS,
+        default: '',
+      },
+      candidateSkills: {
+        type: [String],
+        default: [],
+      },
+      candidateSummary: {
+        type: String,
+        trim: true,
+        maxlength: 1500,
+        default: '',
+      },
+      jobDescription: {
+        type: String,
+        trim: true,
+        maxlength: 5000,
+        default: '',
+      },
+      updatedAt: {
+        type: Date,
+        default: null,
+      },
     },
   },
   {

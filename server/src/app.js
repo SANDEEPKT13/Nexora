@@ -5,6 +5,8 @@ import cookieParser from 'cookie-parser';
 import { createHealthRouter } from './routes/health.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { createRoomsRouter } from './modules/rooms/rooms.routes.js';
+import { createFilesRouter } from './modules/files/files.routes.js';
+import { createStorageService } from './services/storage/index.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.js';
 
 /**
@@ -12,8 +14,9 @@ import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.j
  * Separating app creation (app.js) from startup (server.js) makes automated tests
  * simpler and prevents duplicate listeners.
  */
-export function createApp(config) {
+export function createApp(config, { storage } = {}) {
   const app = express();
+  const storageService = storage || createStorageService(config);
 
   // Baseline HTTP security headers (X-Content-Type-Options, frameguard, etc.).
   app.use(helmet());
@@ -43,6 +46,7 @@ export function createApp(config) {
   app.use('/api/health', createHealthRouter({ nodeEnv: config.NODE_ENV }));
   app.use('/api/auth', createAuthRouter(config));
   app.use('/api/rooms', createRoomsRouter(config));
+  app.use('/api/rooms', createFilesRouter(config, storageService));
 
   app.use(notFoundHandler);
   app.use(createErrorHandler({ isProduction: config.isProduction }));

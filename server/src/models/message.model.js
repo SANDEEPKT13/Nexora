@@ -38,6 +38,16 @@ const messageSchema = new mongoose.Schema(
       minlength: 1,
       maxlength: 2000,
     },
+    messageType: {
+      type: String,
+      enum: ['text', 'file'],
+      default: 'text',
+    },
+    fileId: {
+      type: mongoose.Schema.Types.ObjectId,
+      ref: 'File',
+      default: null,
+    },
   },
   {
     timestamps: { createdAt: true, updatedAt: false },

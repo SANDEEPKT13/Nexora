@@ -1,7 +1,11 @@
 import { Router } from 'express';
 import { createAuthMiddleware } from '../../middleware/auth.js';
 import { validateBody } from '../../middleware/validate.js';
-import { createRoomSchema, joinRoomSchema } from './rooms.validation.js';
+import {
+  createRoomSchema,
+  joinRoomSchema,
+  updatePreparationSchema,
+} from './rooms.validation.js';
 import { createRoomsController } from './rooms.controller.js';
 
 export function createRoomsRouter(config) {
@@ -18,6 +22,11 @@ export function createRoomsRouter(config) {
   router.get('/:roomId', controller.getById);
   router.get('/:roomId/ice-servers', controller.getIceServers);
   router.get('/:roomId/messages', controller.listMessages);
+  router.patch(
+    '/:roomId/preparation',
+    validateBody(updatePreparationSchema),
+    controller.updatePreparation
+  );
   router.post('/:roomId/end', controller.end);
 
   return router;

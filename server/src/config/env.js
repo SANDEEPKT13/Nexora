@@ -114,6 +114,16 @@ const envSchema = z
     // Still kept strictly server-side behind auth; never placed in client/.env.
     TURN_USERNAME: z.string().optional().default(''),
     TURN_CREDENTIAL: z.string().optional().default(''),
+
+    // Module 5 — Secure file sharing & resume upload configuration
+    STORAGE_DRIVER: z.enum(['local']).default('local'),
+    LOCAL_UPLOAD_DIR: z.string().min(1).default('./uploads'),
+    MAX_UPLOAD_SIZE_MB: z.coerce
+      .number()
+      .int()
+      .min(1, 'MAX_UPLOAD_SIZE_MB must be between 1 and 50')
+      .max(50, 'MAX_UPLOAD_SIZE_MB must be between 1 and 50')
+      .default(10),
   })
   .superRefine((data, ctx) => {
     const isProduction = data.NODE_ENV === 'production';
@@ -188,6 +198,7 @@ export function loadEnv(rawEnv = process.env) {
     STUN_URLS: Object.freeze(stunUrls),
     TURN_URLS: Object.freeze(turnUrls),
     AI_SERVICE_BASE_URL: result.data.AI_SERVICE_BASE_URL.replace(/\/+$/, ''),
+    MAX_UPLOAD_SIZE_BYTES: result.data.MAX_UPLOAD_SIZE_MB * 1024 * 1024,
     COOKIE_SECURE: cookieSecure,
     isProduction,
   });

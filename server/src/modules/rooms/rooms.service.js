@@ -48,6 +48,14 @@ function serializeRoom(room, myRole, memberships = []) {
     maxParticipants: room.maxParticipants,
     myRole,
     ...(myRole === 'interviewer' ? { inviteCode: room.inviteCode } : {}),
+    activeResumeFileId: room.activeResumeFileId ? String(room.activeResumeFileId) : null,
+    preparation: {
+      candidateExperienceLevel: room.preparation?.candidateExperienceLevel || '',
+      candidateSkills: room.preparation?.candidateSkills || [],
+      candidateSummary: room.preparation?.candidateSummary || '',
+      jobDescription: room.preparation?.jobDescription || '',
+      updatedAt: room.preparation?.updatedAt || null,
+    },
     participants: memberships.map(serializeParticipant),
     participantCount: memberships.length,
     startedAt: room.startedAt,
@@ -59,6 +67,24 @@ function serializeRoom(room, myRole, memberships = []) {
 
 export function serializeMessage(message) {
   const sender = message.senderId;
+  const rawFile = message.fileId;
+  const file =
+    rawFile && typeof rawFile === 'object' && rawFile._id
+      ? {
+          id: String(rawFile._id),
+          roomId: String(rawFile.roomId || message.roomId),
+          uploadedBy: String(rawFile.uploadedBy?._id || rawFile.uploadedBy || sender._id || sender),
+          uploaderName: rawFile.uploadedBy?.name || sender.name || 'Participant',
+          uploaderRole: rawFile.uploaderRole || message.senderRole,
+          purpose: rawFile.purpose || 'shared',
+          originalName: rawFile.originalName,
+          mimeType: rawFile.mimeType,
+          extension: rawFile.extension,
+          sizeBytes: rawFile.sizeBytes,
+          uploadedAt: rawFile.uploadedAt,
+        }
+      : null;
+
   return {
     id: String(message._id),
     roomId: String(message.roomId),
@@ -67,6 +93,9 @@ export function serializeMessage(message) {
     senderRole: message.senderRole,
     clientMessageId: message.clientMessageId,
     content: message.content,
+    messageType: message.messageType || 'text',
+    fileId: rawFile ? String(rawFile._id || rawFile) : null,
+    file,
     createdAt: message.createdAt,
   };
 }
@@ -267,11 +296,90 @@ export async function getRoomMessages(roomId, user, limit = 100) {
   // Fetch the latest `limit` messages then reverse to chronological order for display.
   const messages = await Message.find({ roomId })
     .populate('senderId', 'name')
+    .populate('fileId', 'roomId uploadedBy uploaderRole purpose originalName mimeType extension sizeBytes uploadedAt')
     .sort({ createdAt: -1, _id: -1 })
     .limit(limit)
     .lean();
 
   return messages.reverse().map(serializeMessage);
+}
+
+/**
+ * Updates persisted interview preparation details for future AI question generation.
+ * Role-enforced: candidates edit their own profile context; interviewers edit jobDescription.
+ */
+export async function updateRoomPreparation(roomId, user, updates) {
+  assertValidObjectId(roomId);
+  const room = await InterviewRoom.findById(roomId);
+  if (!room) {
+    throw new AppError(404, 'ROOM_NOT_FOUND', 'Interview room not found');
+  }
+
+  const membership = await requireRoomMembership(roomId, user._id);
+  if (room.status === 'completed') {
+    throw new AppError(
+      409,
+      'ROOM_COMPLETED',
+      'Cannot modify preparation details after an interview has ended'
+    );
+  }
+
+  const hasCandidateFields =
+    updates.candidateExperienceLevel !== undefined ||
+    updates.candidateSkills !== undefined ||
+    updates.candidateSummary !== undefined;
+  const hasInterviewerFields = updates.jobDescription !== undefined;
+
+  if (hasCandidateFields && membership.role !== 'candidate') {
+    throw new AppError(
+      403,
+      'CANDIDATE_ONLY',
+      'Only the candidate can update experience level, skills, and summary'
+    );
+  }
+  if (hasInterviewerFields && membership.role !== 'interviewer') {
+    throw new AppError(
+      403,
+      'INTERVIEWER_ONLY',
+      'Only the interviewer can update the job description'
+    );
+  }
+
+  const nextPrep = {
+    candidateExperienceLevel: room.preparation?.candidateExperienceLevel || '',
+    candidateSkills: room.preparation?.candidateSkills || [],
+    candidateSummary: room.preparation?.candidateSummary || '',
+    jobDescription: room.preparation?.jobDescription || '',
+    updatedAt: new Date(),
+  };
+
+  if (updates.candidateExperienceLevel !== undefined) {
+    nextPrep.candidateExperienceLevel = updates.candidateExperienceLevel;
+  }
+  if (updates.candidateSkills !== undefined) {
+    // Deduplicate skills case-insensitively while preserving display casing.
+    const seen = new Set();
+    nextPrep.candidateSkills = updates.candidateSkills.filter((skill) => {
+      const key = skill.toLowerCase();
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }
+  if (updates.candidateSummary !== undefined) {
+    nextPrep.candidateSummary = updates.candidateSummary;
+  }
+  if (updates.jobDescription !== undefined) {
+    nextPrep.jobDescription = updates.jobDescription;
+  }
+
+  room.preparation = nextPrep;
+  await room.save();
+
+  return {
+    roomId: String(room._id),
+    preparation: room.preparation,
+  };
 }
 
 /**
