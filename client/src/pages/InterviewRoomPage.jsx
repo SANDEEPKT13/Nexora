@@ -12,16 +12,22 @@ import {
   listRoomFilesRequest,
   uploadSharedFileRequest,
 } from '../api/files.js';
+import {
+  getConsentRequest,
+  getTranscriptRequest,
+} from '../api/transcription.js';
 import { createRoomSocket } from '../socket/socketClient.js';
 import { buildInviteUrl } from '../utils/inviteCode.js';
 import { formatBytes } from '../utils/formatBytes.js';
 import { useLocalMedia } from '../hooks/useLocalMedia.js';
 import { useWebRTC } from '../hooks/useWebRTC.js';
+import { useAudioTranscription } from '../hooks/useAudioTranscription.js';
 import { StatusBadge } from '../components/StatusBadge.jsx';
 import { VideoTile } from '../components/VideoTile.jsx';
 import { PreJoinLobby } from '../components/PreJoinLobby.jsx';
 import { FilesAndPrepPanel } from '../components/FilesAndPrepPanel.jsx';
 import { AiCopilotPanel } from '../components/AiCopilotPanel.jsx';
+import { ConsentAndTranscriptPanel } from '../components/ConsentAndTranscriptPanel.jsx';
 
 const ROOM_STATUS_BADGE = {
   waiting: { tone: 'checking', label: 'Waiting' },
@@ -88,6 +94,8 @@ export function InterviewRoomPage() {
   const [sharedFiles, setSharedFiles] = useState([]);
   const [activeResume, setActiveResume] = useState(null);
   const [questionSet, setQuestionSet] = useState(null);
+  const [consent, setConsent] = useState(null);
+  const [transcriptSegments, setTranscriptSegments] = useState([]);
   const [chatUploading, setChatUploading] = useState(false);
   const [chatUploadProgress, setChatUploadProgress] = useState(0);
   const [chatDragActive, setChatDragActive] = useState(false);
@@ -121,6 +129,27 @@ export function InterviewRoomPage() {
     initialPeerMediaStates: initialMediaStates,
   });
 
+  const mergeTranscriptSegment = useCallback((segment) => {
+    if (!segment?.id) return;
+    setTranscriptSegments((prev) => {
+      if (prev.some((item) => item.id === segment.id)) return prev;
+      return [...prev, segment].sort((a, b) => {
+        if (a.startMs !== b.startMs) return a.startMs - b.startMs;
+        return (a.sequence || 0) - (b.sequence || 0);
+      });
+    });
+  }, []);
+
+  const transcription = useAudioTranscription({
+    roomId: room?.id,
+    consent,
+    cameraStream: localMedia.cameraStream,
+    inCall,
+    audioEnabled: localMedia.audioEnabled,
+    isCompleted,
+    onSegmentReceived: mergeTranscriptSegment,
+  });
+
   const releaseCallResources = useCallback(() => {
     setInCall(false);
     webrtc.closePeerConnection();
@@ -128,15 +157,20 @@ export function InterviewRoomPage() {
   }, [webrtc, localMedia]);
 
   const syncRoomAndHistory = useCallback(async () => {
-    const [roomData, messagesData, filesData] = await Promise.all([
-      getRoomRequest(roomId),
-      getRoomMessagesRequest(roomId, 100),
-      listRoomFilesRequest(roomId),
-    ]);
+    const [roomData, messagesData, filesData, consentData, transcriptData] =
+      await Promise.all([
+        getRoomRequest(roomId),
+        getRoomMessagesRequest(roomId, 100),
+        listRoomFilesRequest(roomId),
+        getConsentRequest(roomId),
+        getTranscriptRequest(roomId),
+      ]);
     setRoom(roomData.room);
     setMessages(messagesData.messages || []);
     setSharedFiles(filesData.files || []);
     setActiveResume(filesData.activeResume || null);
+    setConsent(consentData.consent || null);
+    setTranscriptSegments(transcriptData.segments || []);
     if (roomData.room?.status === 'completed') {
       setHasEnteredRoom(true);
     }
@@ -345,6 +379,21 @@ export function InterviewRoomPage() {
       setQuestionSet((prev) => (prev ? { ...prev, isStale: true } : prev));
     };
 
+    const handleConsentUpdated = (payload) => {
+      if (payload?.roomId !== room.id || !payload.consent) return;
+      setConsent(payload.consent);
+    };
+
+    const handleTranscriptSegment = (payload) => {
+      if (payload?.roomId !== room.id || !payload.segment) return;
+      mergeTranscriptSegment(payload.segment);
+    };
+
+    const handleTranscriptDeleted = (payload) => {
+      if (payload?.roomId !== room.id) return;
+      setTranscriptSegments([]);
+    };
+
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
     socket.io.on('reconnect_attempt', handleReconnectAttempt);
@@ -362,6 +411,9 @@ export function InterviewRoomPage() {
     socket.on('ai:questions-ready', handleQuestionsReady);
     socket.on('ai:questions-status', handleQuestionsStatus);
     socket.on('ai:questions-stale', handleQuestionsStale);
+    socket.on('consent:updated', handleConsentUpdated);
+    socket.on('transcript:segment', handleTranscriptSegment);
+    socket.on('transcript:deleted', handleTranscriptDeleted);
 
     setSocketState('connecting');
     socket.connect();
@@ -386,6 +438,9 @@ export function InterviewRoomPage() {
       socket.off('ai:questions-ready', handleQuestionsReady);
       socket.off('ai:questions-status', handleQuestionsStatus);
       socket.off('ai:questions-stale', handleQuestionsStale);
+      socket.off('consent:updated', handleConsentUpdated);
+      socket.off('transcript:segment', handleTranscriptSegment);
+      socket.off('transcript:deleted', handleTranscriptDeleted);
       socket.disconnect();
       socketRef.current = null;
       setSocketInstance(null);
@@ -652,6 +707,16 @@ export function InterviewRoomPage() {
               <StatusBadge tone={roomBadge.tone} label={roomBadge.label} />
               <StatusBadge tone={socketBadge.tone} label={socketBadge.label} />
               {inCall ? <StatusBadge tone={webrtcBadge.tone} label={webrtcBadge.label} /> : null}
+              {consent?.overallState === 'active' && !isCompleted ? (
+                <StatusBadge
+                  tone={transcription.captureStatus === 'active' ? 'offline' : 'degraded'}
+                  label={
+                    transcription.captureStatus === 'active'
+                      ? 'Transcribing Live'
+                      : 'STT Paused'
+                  }
+                />
+              ) : null}
             </div>
             <p className="mt-1 text-xs text-slate-400">
               Target role: <span className="text-slate-200">{room.jobRole}</span> · Your role:{' '}
@@ -857,6 +922,19 @@ export function InterviewRoomPage() {
               onPreparationUpdated={(preparation) => {
                 setRoom((prev) => (prev ? { ...prev, preparation } : prev));
               }}
+            />
+
+            {/* Module 8 — Dual Consent & Live Speech-to-Text Transcript */}
+            <ConsentAndTranscriptPanel
+              room={room}
+              user={user}
+              consent={consent}
+              segments={transcriptSegments}
+              captureStatus={transcription.captureStatus}
+              captureError={transcription.captureError}
+              isCompleted={isCompleted}
+              onConsentChange={setConsent}
+              onTranscriptCleared={() => setTranscriptSegments([])}
             />
 
             {/* Module 7 — Role-Aware AI Copilot (Interviewer) / Permission Card (Candidate) */}
