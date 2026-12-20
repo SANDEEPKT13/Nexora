@@ -2,7 +2,7 @@
 
 AI-powered 1:1 human-to-human interview and collaboration platform with consent-gated, real-time AI assistance.
 
-> **Current Status:** **Module 6 (AI Service Integration & Resume Parsing)** implemented — awaiting review/approval before starting Module 7 (Resume Analysis & Personalized Question Generation).
+> **Current Status:** **Module 7 (Personalized Interview Question Generation)** implemented — awaiting review/approval before starting Module 8 (Consent Management & Live Transcription).
 
 ## Repository Structure
 

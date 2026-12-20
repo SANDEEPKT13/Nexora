@@ -64,7 +64,13 @@ flowchart LR
 3. `ai-service/` extracts normalized page-labeled text strictly in memory with PyMuPDF (handling corrupted, encrypted, empty, and scanned PDFs, page caps, and char caps) with **zero LLM calls** and **zero logging of resume text**.
 4. `server/` persists the result conditionally on `{ _id, roomId, isActiveResume: true }` to discard stale results if the resume was replaced mid-parse, and broadcasts status metadata only (`file:resume-updated`) over Socket.io.
 
-### 4. Consent-Gated Audio Capture & Transcription (Module 8)
+### 4. Permission-Gated Question Generation (Module 7)
+1. Candidate explicitly grants or revokes `aiQuestionPermission` via `POST /api/rooms/:roomId/ai-permission`.
+2. Only the verified **interviewer** can trigger `POST /api/rooms/:roomId/questions/generate` (requires `granted` permission and blocks concurrent duplicates).
+3. `server/` calls FastAPI `POST /v1/questions/generate` where direct PII is redacted, untrusted resume/JD text is XML-delimited, and a LangGraph workflow runs parallel analysis + parallel generation + deduplication + bounded conditional retry.
+4. Versioned `QuestionSet` records persist in MongoDB, automatically flip to `isStale: true` when resume or prep context changes (`prepVersion`), and broadcast strictly on `room:<roomId>:interviewer`.
+
+### 5. Consent-Gated Audio Capture & Transcription (Module 8)
 1. Both participants explicitly grant consent; `server/` persists the authoritative consent state machine.
 2. Each client captures **its own microphone track** in chunks and sends them with room/sequence metadata to `server/`.
 3. `server/` verifies live consent + membership, attributes speaker identity from the authenticated session, and forwards audio to `ai-service` via the STT provider abstraction.

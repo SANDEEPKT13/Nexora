@@ -185,3 +185,31 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
 - **Known Limitations:** Scanned/image-only PDFs return `SCANNED_PDF` (OCR intentionally deferred); `GROQ_API_KEY` is configured as optional placeholder and not invoked until Module 7.
 - **Docs Updated:** `ARCHITECTURE.md`, `API_DESIGN.md`, `DATABASE_DESIGN.md`, `AI_WORKFLOWS.md`, `TECH_STACK.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
 - **Next Step:** Awaiting approval to plan and implement **Module 7: Resume Analysis and Personalized Question Generation**.
+
+---
+
+## 2026-12-20 — Module 7: Personalized Interview Question Generation (Complete)
+
+- **Status:** Implemented and verified with mocked-LLM LangGraph workflow tests, Node.js MongoDB/Socket.io authorization tests, schema tests, eval dataset validation, and frontend production build. Waiting for user approval before starting Module 8.
+- **AI Service (`ai-service/`):**
+  - Schemas (`app/schemas/questions.py`): `CandidateProfileAnalysis`, `JobRoleAnalysis`, `GeneratedQuestionDraft`, `QuestionBatchOutput`, `InterviewQuestion`, `TokenUsage`, `QuestionGenerationRequest` (`10..15`), `QuestionGenerationResponse`.
+  - Safety (`app/services/prompt_safety.py`): `redact_pii_for_llm()` strips emails, phones, and social profile URLs; `wrap_untrusted_block()` escapes closing tags to deter prompt injection.
+  - Prompts (`app/prompts/question_generation.py`): versioned `qgen-v1.0.0` prompts forbidding fabrication, discriminatory/personal questions, and personality/honesty/confidence/facial-expression assessment.
+  - LangGraph workflow (`app/workflows/question_generation.py`): parallel `analyze_candidate` + `analyze_job` → parallel `generate_technical` + `generate_project_behavioral` → `validate_and_organize` (Pydantic + Jaccard deduplication + category ordering) → conditional `regenerate_missing` retry loop (bounded to 2 attempts); tracks `execution_time_ms`, `model_used`, `prompt_version`, and `token_usage`.
+  - Internal route (`app/api/routes/questions.py`): `POST /v1/questions/generate` (protected by `X-Internal-Service-Token`; logs metadata only).
+  - Eval dataset: `ai-service/evals/question_generation_cases.json` (3 manually reviewable cases incl. prompt-injection defense and no-resume fallback).
+- **Node.js Gateway (`server/`):**
+  - Extended `interviewRoom.model.js` (`aiQuestionPermission`, `prepVersion`) and `aiClient/index.js` (`generateQuestions` with 60s timeout).
+  - Added `questionSet.model.js` (versioned per room `{ roomId, version }`, status tracking, model/prompt/token metadata, `isStale`).
+  - Added `modules/questions/` (`POST /ai-permission` candidate-only; interviewer-only `GET /questions`, `POST /questions/generate`, `PATCH /questions/reorder`, `PATCH /questions/:questionId`, `DELETE /questions/:questionId`).
+  - Stale invalidation (`markRoomQuestionSetsStale`) wired into resume upload/delete/parse completion and preparation updates, emitting `ai:questions-stale` strictly to `room:<roomId>:interviewer`.
+- **Frontend (`client/`):**
+  - Added `api/questions.js` and role-aware `components/AiCopilotPanel.jsx` (interviewer controls for count/difficulty, grouped cards, rubrics/expected points, expandable follow-ups, asked/skipped, inline edit, delete, reorder, regenerate confirm, stale banner; candidate sees ONLY explicit AI permission grant/revoke card).
+  - Wired into `InterviewRoomPage.jsx` with `ai:permission-updated`, `ai:questions-ready`, `ai:questions-status`, and `ai:questions-stale` listeners.
+- **Actual Test Results:**
+  - `server/` test suite (`npm test`): **35/35 passed, 0 failed, 0 warnings** (9.99s) — includes 2 new question suites (candidate permission gate, interviewer-only REST + Socket.io isolation, CRUD/reorder/asked/skipped, versioning, stale invalidation on prep edit, revoke blocking, concurrent `409`, AI downtime graceful failure). Also hardened `rooms.test.js` with `await Message.init()` to eliminate a rare index-build timing flake.
+  - `ai-service/` pytest (`pytest -v`): **17/17 passed** (2.53s, 6 benign dependency deprecation warnings) — includes 6 new suites (PII redaction + delimiter escape, count bounds, parallel LangGraph workflow + token usage, conditional retry + Jaccard dedupe, missing Groq key + internal auth `401`, eval dataset schema check).
+  - `client/` production build (`npm run build`): succeeded in 3.20s (`index.html` `0.48 kB`, CSS `37.64 kB`, JS `390.92 kB`).
+- **Known Limitations:** Live Groq question generation requires setting a valid `GROQ_API_KEY` in `ai-service/.env` (automated tests verify mocked LLM orchestration deterministically). Live transcription and real-time answer evaluation are deferred to Modules 8–9.
+- **Docs Updated:** `AI_WORKFLOWS.md`, `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
+- **Next Step:** Awaiting approval to plan and implement **Module 8: Consent Management and Live Transcription**.

@@ -1,6 +1,6 @@
 # NEXORA 2.0 — AI Workflows & Safety Design
 
-> **Status:** **Module 6** (FastAPI foundation, `LLMProvider` abstraction, structured JSON logging, internal auth, and PyMuPDF PDF resume parsing) is **implemented**. LLM invocations start in Module 7.
+> **Status:** **Modules 6–7** (FastAPI foundation, `LLMProvider`, PyMuPDF resume parsing, PII minimization, untrusted-data framing, and LangGraph personalized question generation) are **implemented**. Live STT and evaluation start in Modules 8–9.
 
 ## Core Design Principles
 
@@ -27,12 +27,28 @@
 
 ---
 
-## Workflow 2: Resume Analysis & Question Generation (Module 7)
+## Workflow 2: Resume Analysis & Question Generation (Implemented in Module 7)
 
-1. `server/` extracts/reads bounded text from the uploaded resume (safe parser with page/size/timeout limits) and combines it with `jobRole` and `experienceLevel`.
-2. `ai-service/` wraps resume text inside untrusted-data delimiters and invokes the **strong model tier**.
-3. Pydantic validates exactly 10–15 structured questions covering categories (fundamentals, depth/architecture, behavioral/experience-specific, edge cases) with rationale and rubric hints.
-4. Saved as interviewer-only in MongoDB and pushed only to `room:<roomId>:interviewer`.
+```mermaid
+flowchart TD
+    Start["START (Authorized Request + Candidate Permission)"] --> Sanitize["Redact Direct PII & Wrap Untrusted XML Tags"]
+    Sanitize --> CA["analyze_candidate (Parallel)"]
+    Sanitize --> JA["analyze_job (Parallel)"]
+    CA --> GT["generate_technical (Technical + Problem-Solving)"]
+    JA --> GT
+    CA --> GP["generate_project_behavioral (Project + Behavioral)"]
+    JA --> GP
+    GT --> Val["validate_and_organize (Pydantic + Jaccard Dedupe)"]
+    GP --> Val
+    Val -->|"Missing/Duplicate & retries left"| Regen["regenerate_missing (Bounded Retry)"]
+    Regen --> Val
+    Val -->|"Valid or budget exhausted"| Done["END (10-15 Questions, Rubrics, Tokens, Prompt Version)"]
+```
+
+- **Prompts & versioning:** `ai-service/app/prompts/question_generation.py` (`PROMPT_VERSION = "qgen-v1.0.0"`), explicitly forbidding fabricated skills/projects, discriminatory/personal questions, and personality/honesty/facial-expression scoring.
+- **PII minimization:** `redact_pii_for_llm()` strips emails, phone numbers, and profile URLs before external Groq calls.
+- **Evaluation dataset:** Manually reviewable cases stored in `ai-service/evals/question_generation_cases.json`.
+- **Delivery:** Saved as interviewer-only versioned `QuestionSet` in MongoDB and pushed strictly to `room:<roomId>:interviewer`.
 
 ---
 

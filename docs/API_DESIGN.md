@@ -1,6 +1,6 @@
 # NEXORA 2.0 — API & Real-Time Contract Design
 
-> **Status:** Modules 1–6 endpoints and Socket.io events are **implemented**. Module 7+ entries remain target contracts.
+> **Status:** Modules 1–7 endpoints and Socket.io events are **implemented**. Module 8+ entries remain target contracts.
 
 ## Architectural Gateway Rule
 
@@ -47,8 +47,12 @@ Success responses return JSON resource objects or `{ data, meta }`. Error respon
 | 5 | `PATCH /api/rooms/:roomId/preparation` | Role-scoped member | Candidate updates experience/skills/summary; interviewer updates optional `jobDescription` |
 | 6 | `POST /api/rooms/:roomId/resume/parse` | Room member | Reads active PDF bytes from storage and parses via internal FastAPI (`processing` lock + stale-result guard) |
 | 6 | `GET /api/rooms/:roomId/resume/extracted` | Room member | Returns extracted resume text, page count, warnings, and status (never broadcast via Socket.io) |
-| 7 | `POST /api/rooms/:roomId/questions/generate` | **Interviewer only** | Create async AI job for 10–15 personalized questions |
-| 7 | `GET /api/rooms/:roomId/questions` | **Interviewer only** | Retrieve generated questions |
+| 7 | `POST /api/rooms/:roomId/ai-permission` | **Candidate only** | Grant or revoke explicit permission for external LLM resume/profile analysis |
+| 7 | `POST /api/rooms/:roomId/questions/generate` | **Interviewer only** + permission | Runs LangGraph workflow for 10–15 versioned questions (blocks concurrent duplicates) |
+| 7 | `GET /api/rooms/:roomId/questions` | **Interviewer only** | Retrieves latest question set and version history |
+| 7 | `PATCH /api/rooms/:roomId/questions/reorder` | **Interviewer only** | Reorders questions in the active question set |
+| 7 | `PATCH /api/rooms/:roomId/questions/:questionId` | **Interviewer only** | Edit question text/rubric/expected points or mark `asked`/`skipped` |
+| 7 | `DELETE /api/rooms/:roomId/questions/:questionId` | **Interviewer only** | Delete a question from the active question set |
 | 8 | `GET /api/rooms/:roomId/consent` | Room member | Read current dual-consent state |
 | 8 | `POST /api/rooms/:roomId/consent` | Room member | Record explicit `grant` / `decline` / `revoke` decision |
 | 8 | `POST /api/rooms/:roomId/audio-chunks` | Room member + **Active consent** | Submit authenticated participant audio chunk for STT (idempotent via `clientChunkId`) |
@@ -87,6 +91,8 @@ Every Socket.io handshake validates the JWT access token and resolves `RoomMembe
 | `room:<roomId>` | `media:state` | Client ↔ Server → Peer | Synchronized `{ audioEnabled, videoEnabled, screenSharing }` status (also seeded in `room:join` ack) |
 | `room:<roomId>` | `file:shared` / `file:deleted` / `file:resume-updated` | Server → Room | File metadata notifications only (never binary file bytes) |
 | `room:<roomId>` | `room:preparation-updated` | Server → Room | Syncs updated candidate profile context or interviewer job description |
+| `room:<roomId>` | `ai:permission-updated` | Server → Room | Syncs candidate's explicit AI resume-analysis permission (`pending`/`granted`/`revoked`) |
+| `room:<roomId>:interviewer` | `ai:questions-status` / `ai:questions-ready` / `ai:questions-stale` | Server → Interviewer | Strictly interviewer-only question generation status, results, and stale invalidation |
 | `room:<roomId>` | `consent:updated` | Server → Room | Planned authoritative consent state changes (Module 8) |
 | `room:<roomId>` | `transcript:segment` | Server → Room | Planned ordered transcript updates (Module 8) |
 | `room:<roomId>:interviewer` | `ai:questions-ready` | Server → Interviewer | Planned generated questions notification (Module 7) |
@@ -104,7 +110,7 @@ All `/v1/*` routes require internal service authentication (header/token verifie
 | 1 | `GET /health` | Service liveness check (no secrets, no external calls) |
 | 6 | `GET /ready` | Readiness check verifying PyMuPDF availability, internal auth config, and Groq key presence |
 | 6 | `POST /v1/resumes/parse` | Authenticated (`X-Internal-Service-Token`) multipart PDF byte extraction via PyMuPDF (no paths/URLs, no LLM) |
-| 7 | `POST /v1/questions/generate` | Parse untrusted resume text + JD + experience → Pydantic-validated 10–15 questions |
+| 7 | `POST /v1/questions/generate` | Authenticated internal LangGraph workflow generating 10–15 Pydantic-validated questions (strong model tier) |
 | 8 | `POST /v1/stt/transcribe-chunk` | Transcribe single participant audio chunk via `STTProvider` abstraction |
 | 9 | `POST /v1/evaluations/answer` | Run LangGraph conditional evaluation & follow-up workflow (fast model tier) |
 | 10 | `POST /v1/reports/generate` | Generate evidence-grounded structured report (strong model tier) |

@@ -1,6 +1,6 @@
 # NEXORA 2.0 — Database Design (Target Schema Blueprint)
 
-> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, `messages`, and `files` are **implemented** (Modules 2–5). Remaining collections are planned blueprints for Modules 6–10.
+> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, `messages`, `files`, and `questionsets` are **implemented** (Modules 2–7). Remaining collections are planned blueprints for Modules 8–10.
 
 ## Design Principles
 
@@ -28,7 +28,8 @@
 - `_id`, `title`, `jobRole`, `inviteCode` (unique, uppercase random `NX-XXXX-XXXX`, indexed)
 - `createdBy` (ref `users`, indexed), `candidateId` (ref `users`, default `null`, indexed — atomic seat claim!)
 - `maxParticipants` (immutable `2`), `status` (`waiting` | `active` | `completed`, indexed)
-- `activeResumeFileId` (ref `files`, default `null`)
+- `activeResumeFileId` (ref `files`, default `null`), `prepVersion` (monotonic integer incremented on resume/prep edits)
+- `aiQuestionPermission`: `{ status ('pending' | 'granted' | 'revoked'), updatedAt, updatedBy }`
 - `preparation`: `{ candidateExperienceLevel, candidateSkills[], candidateSummary, jobDescription, updatedAt }`
 - `startedAt`, `endedAt`, `endedBy` (ref `users`), `createdAt`, `updatedAt`
 - **Concurrency invariant:** Joining executes an atomic `findOneAndUpdate({ _id, status: { $ne: 'completed' }, candidateId: null, createdBy: { $ne: userId } }, ...)` so standalone MongoDB enforces the 2-participant cap under concurrent joins without multi-document transactions.
@@ -77,10 +78,13 @@
 - `modelTier` (`fast` | `strong`), `errorCode`, `errorMessage` (safe, no secrets)
 - `startedAt`, `completedAt`, `createdAt`
 
-### 10. `interview_questions` (Module 7 — Interviewer-Only)
-- `_id`, `roomId` (ref `rooms`, indexed), `jobId` (ref `ai_jobs`)
-- `questions`: array of validated items `{ id, category, difficulty, question, rationale, rubricHints }`
-- `visibility`: strictly `interviewer`
+### 10. `questionsets` (`QuestionSet` — Implemented in Module 7, Interviewer-Only)
+- `_id`, `roomId` (ref `interviewrooms`, indexed), `version` (unique per room `{ roomId, version }`), `createdBy`
+- `resumeFileId` (ref `files`), `prepVersion`, `status` (`pending` | `processing` | `completed` | `failed`)
+- `requestedCount` (`10..15`), `difficulty` (`easy` | `medium` | `hard` | `mixed`)
+- `questions[]`: `{ id, questionText, category, difficulty, relevantReference, rationale, expectedAnswerPoints[], evaluationRubric, followUpQuestions[], status ('pending'|'asked'|'skipped'), order }`
+- `candidateAnalysis`, `jobAnalysis`, `modelUsed`, `promptVersion`, `executionTimeMs`, `tokenUsage`, `attempts`, `warnings[]`, `isStale`, `errorCode`, `errorMessage`, `generatedAt`
+- **Authorization invariant:** Strictly interviewer-only via REST and `room:<roomId>:interviewer` Socket.io channel.
 
 ### 11. `answer_evaluations` (Module 9 — Interviewer-Only)
 - `_id`, `roomId` (ref `rooms`, indexed), `jobId` (ref `ai_jobs`)
