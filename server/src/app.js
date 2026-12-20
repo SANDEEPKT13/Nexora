@@ -9,6 +9,7 @@ import { createFilesRouter } from './modules/files/files.routes.js';
 import { createQuestionsRouter } from './modules/questions/questions.routes.js';
 import { createTranscriptionRouter } from './modules/transcription/transcription.routes.js';
 import { createEvaluationsRouter } from './modules/evaluations/evaluations.routes.js';
+import { createReportsRouter } from './modules/reports/reports.routes.js';
 import { createStorageService } from './services/storage/index.js';
 import { createAiClient } from './services/aiClient/index.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.js';
@@ -55,6 +56,7 @@ export function createApp(config, { storage, aiClient } = {}) {
   app.use('/api/rooms', createQuestionsRouter(config, aiServiceClient));
   app.use('/api/rooms', createTranscriptionRouter(config, aiServiceClient));
   app.use('/api/rooms', createEvaluationsRouter(config, aiServiceClient));
+  app.use('/api/rooms', createReportsRouter(config, aiServiceClient));
 
   app.use(notFoundHandler);
   app.use(createErrorHandler({ isProduction: config.isProduction }));

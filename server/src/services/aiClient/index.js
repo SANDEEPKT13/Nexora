@@ -212,5 +212,21 @@ export function createAiClient(config) {
         signal || null
       );
     },
+
+    /**
+     * Runs the internal LangGraph post-interview performance report workflow.
+     * Uses a longer timeout because multiple analysis stages run before summarization.
+     */
+    async generateReport(payload) {
+      return requestWithRetry(
+        '/v1/reports/generate',
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }),
+        Math.max(timeoutMs, 60000)
+      );
+    },
   };
 }

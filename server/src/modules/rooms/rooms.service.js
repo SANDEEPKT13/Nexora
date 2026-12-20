@@ -3,6 +3,7 @@ import mongoose from 'mongoose';
 import { InterviewRoom } from '../../models/interviewRoom.model.js';
 import { RoomMembership } from '../../models/roomMembership.model.js';
 import { Message } from '../../models/message.model.js';
+import { InterviewReport } from '../../models/interviewReport.model.js';
 import { AppError } from '../../utils/AppError.js';
 
 // Unambiguous alphabet (excludes 0/O and 1/I/L) for readable shareable codes.
@@ -252,13 +253,27 @@ export async function listUserRooms(user) {
   const roomIds = myMemberships.map((m) => m.roomId);
   const roleByRoomId = new Map(myMemberships.map((m) => [String(m.roomId), m.role]));
 
-  const [rooms, allMemberships] = await Promise.all([
+  const [rooms, allMemberships, allReports] = await Promise.all([
     InterviewRoom.find({ _id: { $in: roomIds } }).sort({ createdAt: -1 }).lean(),
     RoomMembership.find({ roomId: { $in: roomIds } })
       .populate('userId', 'name email')
       .sort({ joinedAt: 1 })
       .lean(),
+    InterviewReport.find({ roomId: { $in: roomIds } })
+      .select('roomId version status')
+      .sort({ version: -1 })
+      .lean(),
   ]);
+
+  const latestReportByRoomId = new Map();
+  const publishedByRoomId = new Map();
+  for (const rep of allReports) {
+    const key = String(rep.roomId);
+    if (!latestReportByRoomId.has(key)) latestReportByRoomId.set(key, rep.status);
+    if (rep.status === 'published' && !publishedByRoomId.has(key)) {
+      publishedByRoomId.set(key, 'published');
+    }
+  }
 
   const membersByRoomId = new Map();
   for (const membership of allMemberships) {
@@ -269,11 +284,16 @@ export async function listUserRooms(user) {
 
   return rooms.map((room) => {
     const key = String(room._id);
-    return serializeRoom(
-      room,
-      roleByRoomId.get(key),
-      membersByRoomId.get(key) || []
-    );
+    const myRole = roleByRoomId.get(key);
+    // Candidates ONLY see 'published' or 'none' (never draft/approved/generating/failed).
+    const reportStatus =
+      myRole === 'interviewer'
+        ? latestReportByRoomId.get(key) || 'none'
+        : publishedByRoomId.get(key) || 'none';
+    return {
+      ...serializeRoom(room, myRole, membersByRoomId.get(key) || []),
+      reportStatus,
+    };
   });
 }
 
