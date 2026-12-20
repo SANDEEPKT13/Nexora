@@ -8,6 +8,7 @@ import logging
 from fastapi import APIRouter, Depends
 
 from app.core.config import Settings, get_settings
+from app.core.metrics import metrics_registry
 from app.core.security import verify_internal_token
 from app.schemas.evaluations import AnswerEvaluationResponse, EvaluationRequest
 from app.workflows.answer_evaluation import run_answer_evaluation_workflow
@@ -28,6 +29,14 @@ async def evaluate_answer(
 ) -> AnswerEvaluationResponse:
     """Evaluate a candidate's answer window against the selected question rubric."""
     result = run_answer_evaluation_workflow(payload, settings)
+
+    metrics_registry.record_llm(
+        workflow="answer_evaluation",
+        model=result.model_used,
+        failed=(result.status != "completed"),
+        duration_ms=float(result.execution_time_ms or 0),
+        total_tokens=result.token_usage.total_tokens,
+    )
 
     # Privacy invariant: log metadata only — NEVER transcript text or answer contents.
     logger.info(

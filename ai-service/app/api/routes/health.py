@@ -5,6 +5,8 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, Depends, Response, status
 
 from app.core.config import Settings, get_settings
+from app.core.metrics import metrics_registry
+from app.core.security import verify_internal_token
 from app.providers.llm.provider import LLMProvider
 
 router = APIRouter(tags=["health"])
@@ -58,6 +60,13 @@ def readiness_check(
             "model_strong": provider.resolve_model_name("strong"),
             "stt_provider": settings.stt_provider,
             "stt_model": settings.groq_stt_model,
+            "langsmith_tracing": settings.langsmith_tracing,
         },
         "timestamp": datetime.now(timezone.utc).isoformat(),
     }
+
+
+@router.get("/metrics", dependencies=[Depends(verify_internal_token)])
+def internal_metrics() -> dict:
+    """Internal-auth-protected operational metrics snapshot."""
+    return metrics_registry.snapshot()

@@ -8,6 +8,7 @@ import logging
 from fastapi import APIRouter, Depends
 
 from app.core.config import Settings, get_settings
+from app.core.metrics import metrics_registry
 from app.core.security import verify_internal_token
 from app.schemas.reports import InterviewReportResponse, ReportGenerationRequest
 from app.workflows.report_generation import run_report_generation_workflow
@@ -28,6 +29,14 @@ async def generate_report(
 ) -> InterviewReportResponse:
     """Generate a structured, deterministically scored post-interview performance report."""
     result = run_report_generation_workflow(payload, settings)
+
+    metrics_registry.record_llm(
+        workflow="report_generation",
+        model=result.model_used,
+        failed=(result.status != "completed"),
+        duration_ms=float(result.execution_time_ms or 0),
+        total_tokens=result.token_usage.total_tokens,
+    )
 
     logger.info(
         "report_generation_finished",

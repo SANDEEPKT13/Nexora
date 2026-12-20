@@ -62,6 +62,14 @@ class Settings(BaseSettings):
     report_max_attempts: int = Field(default=2, ge=1, le=3)
     report_timeout_seconds: float = Field(default=45.0, gt=0.0, le=120.0)
 
+    # Observability / LangSmith tracing (Module 11B).
+    # Privacy invariant: tracing AND prompt/transcript capture are OFF by default!
+    langsmith_tracing: bool = False
+    langsmith_api_key: Optional[str] = None
+    langsmith_project: str = "nexora-ai-eval"
+    langsmith_hide_inputs: bool = True
+    langsmith_hide_outputs: bool = True
+
     @field_validator("internal_service_secret")
     @classmethod
     def validate_internal_secret(cls, value: str, info) -> str:

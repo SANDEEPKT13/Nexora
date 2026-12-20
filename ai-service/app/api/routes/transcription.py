@@ -14,6 +14,7 @@ from typing import Optional
 from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
 
 from app.core.config import Settings, get_settings
+from app.core.metrics import metrics_registry
 from app.core.security import verify_internal_token
 from app.providers.stt.factory import create_stt_provider
 from app.schemas.transcription import TranscriptionResponse
@@ -124,6 +125,11 @@ async def transcribe_chunk(
                 os.unlink(temp_path)
             except OSError:
                 logger.warning("temp_audio_cleanup_failed", extra={"event": "temp_cleanup"})
+
+    metrics_registry.record_stt(
+        failed=(result.status == "failed"),
+        duration_ms=float(result.processing_time_ms or 0),
+    )
 
     # Privacy invariant: log metadata only — NEVER audio bytes or transcript text.
     logger.info(
