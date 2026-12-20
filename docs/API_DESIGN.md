@@ -71,7 +71,9 @@ Success responses return JSON resource objects or `{ data, meta }`. Error respon
 | 10 | `POST /api/rooms/:roomId/reports/:reportId/publish` | **Interviewer only** | Publish an `approved` report; materializes filtered `candidateView` and emits `report:published` |
 | 10 | `GET /api/rooms/:roomId/reports/:reportId/export/pdf` | Room member (role-filtered) | Stream multi-page PDFKit report (candidate blocked on unpublished reports; omits private notes/rubrics) |
 | 10 | `GET /api/rooms/:roomId/reports/export/transcript?format=txt\|json` | Room member | Download authorized transcript export (TXT or JSON; never includes private notes) |
-| 6–10 | `GET /api/jobs/:jobId` | Job requester / Authorized room role | Poll async AI job status (`queued` \| `processing` \| `completed` \| `failed`) |
+| 11C | `POST /api/jobs` | Room member / **Interviewer** (by type) | Enqueue idempotent background AI job (`resume_parse`, `question_generation`, `report_generation`); ID-only Redis payload; sync fallback when Redis is disabled/down |
+| 11C | `GET /api/jobs/:jobId` | Authorized role | Poll background AI job status (`queued` \| `processing` \| `completed` \| `failed`) |
+| 11C | `GET /api/jobs/rooms/:roomId` | Room member (role-filtered) | List recent jobs for a room (candidates see only `resume_parse`) |
 
 ---
 

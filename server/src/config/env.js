@@ -186,6 +186,15 @@ const envSchema = z
       .min(3000)
       .max(30000)
       .default(8000),
+
+    // Module 11C — Redis & BullMQ background job orchestration (optional, graceful fallback)
+    REDIS_ENABLED: z.enum(['true', 'false']).default('false'),
+    REDIS_URL: z.string().default('redis://127.0.0.1:6379'),
+    JOB_CONCURRENCY: z.coerce.number().int().min(1).max(16).default(2),
+    JOB_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(5).default(3),
+    JOB_BACKOFF_MS: z.coerce.number().int().min(200).max(60000).default(2000),
+    JOB_TIMEOUT_MS: z.coerce.number().int().min(5000).max(300000).default(90000),
+    JOB_FALLBACK_SYNC: z.enum(['true', 'false']).default('true'),
   })
   .superRefine((data, ctx) => {
     const isProduction = data.NODE_ENV === 'production';
@@ -288,6 +297,8 @@ export function loadEnv(rawEnv = process.env) {
     MAX_UPLOAD_SIZE_BYTES: result.data.MAX_UPLOAD_SIZE_MB * 1024 * 1024,
     MAX_AUDIO_CHUNK_BYTES: result.data.MAX_AUDIO_CHUNK_MB * 1024 * 1024,
     COOKIE_SECURE: cookieSecure,
+    REDIS_ENABLED: result.data.REDIS_ENABLED === 'true',
+    JOB_FALLBACK_SYNC: result.data.JOB_FALLBACK_SYNC === 'true',
     isProduction,
   });
 }

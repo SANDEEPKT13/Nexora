@@ -76,12 +76,12 @@
 - Unique compound index: `{ roomId: 1, speakerId: 1, chunkId: 1 }` — prevents duplicate segments on retry
 - Query index: `{ roomId: 1, startMs: 1, sequence: 1, _id: 1 }` — deterministic chronological ordering even for out-of-order STT responses
 
-### 9. `ai_jobs` (Module 6–10)
-- `_id`, `roomId` (ref `rooms`, indexed), `requestedBy` (ref `users`)
-- `type` (`question_generation` | `answer_evaluation` | `final_report`)
-- `status` (`queued` | `processing` | `completed` | `failed`)
-- `modelTier` (`fast` | `strong`), `errorCode`, `errorMessage` (safe, no secrets)
-- `startedAt`, `completedAt`, `createdAt`
+### 9. `aijobs` (`AIJob` — Implemented in Module 11C)
+- `_id`, `jobId` (unique), `idempotencyKey` (unique), `roomId` (ref `interviewrooms`, indexed), `requestedBy` (ref `users`)
+- `type` (`resume_parse` | `question_generation` | `report_generation`), `executionMode` (`bullmq` | `sync_fallback`)
+- `status` (`queued` | `processing` | `completed` | `failed`), `resourceVersion`, `options` (no raw PII/files)
+- `attempts`, `maxAttempts`, `resultRef` (metadata IDs only), `errorCode`, `errorMessage`, `startedAt`, `completedAt`, `expiresAt` (TTL 30d)
+- **Privacy invariant:** Raw resumes, transcripts, notes, and audio are NEVER placed in Redis job payloads.
 
 ### 10. `questionsets` (`QuestionSet` — Implemented in Module 7, Interviewer-Only)
 - `_id`, `roomId` (ref `interviewrooms`, indexed), `version` (unique per room `{ roomId, version }`), `createdBy`

@@ -10,8 +10,10 @@ import { createQuestionsRouter } from './modules/questions/questions.routes.js';
 import { createTranscriptionRouter } from './modules/transcription/transcription.routes.js';
 import { createEvaluationsRouter } from './modules/evaluations/evaluations.routes.js';
 import { createReportsRouter } from './modules/reports/reports.routes.js';
+import { createJobsRouter } from './modules/jobs/jobs.routes.js';
 import { createStorageService } from './services/storage/index.js';
 import { createAiClient } from './services/aiClient/index.js';
+import { createJobQueue } from './services/jobs/queue.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.js';
 import { requestContextMiddleware } from './middleware/requestContext.js';
 
@@ -20,10 +22,12 @@ import { requestContextMiddleware } from './middleware/requestContext.js';
  * Separating app creation (app.js) from startup (server.js) makes automated tests
  * simpler and prevents duplicate listeners.
  */
-export function createApp(config, { storage, aiClient } = {}) {
+export function createApp(config, { storage, aiClient, jobQueue } = {}) {
   const app = express();
   const storageService = storage || createStorageService(config);
   const aiServiceClient = aiClient || createAiClient(config);
+  const queueService = jobQueue || createJobQueue(config);
+  app.locals.jobQueue = queueService;
 
   // Baseline HTTP security headers (X-Content-Type-Options, frameguard, etc.).
   app.use(helmet());
@@ -66,6 +70,7 @@ export function createApp(config, { storage, aiClient } = {}) {
   app.use('/api/rooms', createTranscriptionRouter(config, aiServiceClient));
   app.use('/api/rooms', createEvaluationsRouter(config, aiServiceClient));
   app.use('/api/rooms', createReportsRouter(config, aiServiceClient));
+  app.use('/api/jobs', createJobsRouter(config, queueService, storageService, aiServiceClient));
 
   app.use(notFoundHandler);
   app.use(createErrorHandler({ isProduction: config.isProduction }));

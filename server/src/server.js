@@ -44,6 +44,9 @@ async function startServer() {
     console.log(`[server] Received ${signal}, shutting down gracefully...`);
 
     io.close();
+    if (app.locals.jobQueue) {
+      app.locals.jobQueue.close().catch(() => {});
+    }
     httpServer.close(async () => {
       try {
         await disconnectDatabase();

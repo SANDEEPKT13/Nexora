@@ -362,3 +362,25 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
   - `server/` tests (`npm test`): **45/45 passed, 0 failed, 0 warnings** (12 suites, 23.0s; includes new `tests/observability.test.js`).
   - `client/` production build (`npm run build`): **exit code 0**, built in **4.62s** (`dist/index.html` `0.48 kB`, CSS `42.50 kB`, JS `442.81 kB`).
 - **Next Step:** Awaiting approval to plan **Module 11C**.
+
+---
+
+## 2026-12-20 — Module 11C: Redis and Background Job Processing (Complete)
+
+- **Status:** Implemented and verified via MongoDB-backed job/worker/idempotency/authorization/fallback tests. Waiting for user approval before Module 11D.
+- **Infrastructure Added (`server/`):**
+  - Dependency: `bullmq` (`0 vulnerabilities`). Zero extra microservices or message brokers introduced.
+  - Config (`src/config/env.js`, `.env.example`): `REDIS_ENABLED=false` (safe default when Redis is offline), `REDIS_URL=redis://127.0.0.1:6379`, `JOB_CONCURRENCY=2`, `JOB_MAX_ATTEMPTS=3`, `JOB_BACKOFF_MS=2000`, `JOB_TIMEOUT_MS=90000`, `JOB_FALLBACK_SYNC=true`.
+- **Files Created:**
+  - `src/models/aiJob.model.js` — persistent MongoDB `AIJob` source of truth (`queued` / `processing` / `completed` / `failed`, unique `idempotencyKey`, `executionMode`: `bullmq` | `sync_fallback`, `resultRef` metadata only, 30-day TTL cleanup).
+  - `src/services/jobs/queue.js` — BullMQ `Queue('nexora-ai-jobs')` wrapper with `assertSafeJobPayload()` rejecting raw `resumeText`, `extractedText`, `transcript`, `audio`, `buffer`, `notes`, or `jobDescription` in Redis payloads; bounded retries + exponential backoff; graceful unavailability handling.
+  - `src/services/jobs/processors.js` — atomic `findOneAndUpdate` claim guard preventing duplicate worker execution, `prepVersion` staleness guard, and delegates to existing domain services (`parseActiveResume`, `generateQuestionSet`, `generateInterviewReport`) so auth, consent, and persistence guards are always rechecked.
+  - `src/worker.js` — standalone BullMQ worker (`npm run worker`) with bounded concurrency, lock timeout, stalled-job detection (`stalledInterval: 30000`, `maxStalledCount: 2`), and graceful `SIGINT`/`SIGTERM` shutdown.
+  - `src/modules/jobs/{jobs.service.js,jobs.controller.js,jobs.routes.js}` — `POST /api/jobs`, `GET /api/jobs/:jobId`, `GET /api/jobs/rooms/:roomId` (role-filtered: `question_generation` and `report_generation` strictly interviewer-only).
+  - `tests/jobs.test.js` — 4 new integration suites.
+- **Files Updated:** `server/package.json` (`"worker"` script), `server/src/app.js` (mounted `/api/jobs`), `server/src/server.js` (graceful queue close), `docs/API_DESIGN.md`, `docs/DATABASE_DESIGN.md`, `docs/ROADMAP.md`, `docs/DEVELOPMENT_LOG.md`.
+- **Workloads Decision:** Long-running `resume_parse`, `question_generation`, and `report_generation` support async BullMQ jobs. Latency-sensitive live STT and live answer evaluation remain on their existing low-latency direct paths.
+- **Actual Test Results:**
+  - `server/` tests (`npm test`): **49/49 passed, 0 failed, 0 warnings** (13 suites, 28.5s) — includes payload privacy guard, idempotent duplicate enqueue returning existing `jobId`, candidate `403` isolation, concurrent two-worker duplicate claim allowing strictly `1` execution, stale `prepVersion` discard, and Redis-disabled graceful fallback keeping `/api/health` healthy.
+- **Environment Limitation (Honest Check):** Local Redis was probed (`127.0.0.1:6379`) and is **not running** on this machine (`TcpTestSucceeded: False`). Live Redis/BullMQ queue round-trips require starting Redis locally (e.g., via Docker or native Windows Redis/Memurai) with `REDIS_ENABLED=true`.
+- **Next Step:** Awaiting approval to plan **Module 11D**.

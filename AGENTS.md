@@ -59,3 +59,15 @@ Do **not** implement future modules prematurely.
 - **Protect working code.** Do not modify unrelated files or refactor working modules without agreement.
 - **Update documentation.** Record meaningful architectural changes as ADRs under `docs/decisions/` and update `docs/ROADMAP.md` and `docs/DEVELOPMENT_LOG.md`.
 - **Ask before changing agreed requirements.** If an implementation detail contradicts a confirmed decision, stop and ask for clarification.
+
+## Git Version Control Rules
+
+- Maintain a single Git repository for the entire NEXORA monorepo.
+- Follow Conventional Commits for meaningful commit messages.
+- Group changes into logical, focused commits.
+- Separate frontend, backend, AI service, and documentation commits when appropriate.
+- Verify functionality and run relevant tests before committing.
+- Never commit secrets, environment files, dependencies, virtual environments, or uploaded user files.
+- After completing each module, provide a summary of changed files and suggested Git commit commands.
+- Do **not** automatically commit or push changes without explicit user approval.
+- Do **not** fabricate commit history or test results.
