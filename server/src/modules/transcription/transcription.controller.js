@@ -67,15 +67,29 @@ export function createTranscriptionController(config, aiClient) {
           config,
         });
 
+        const syncedPerm = consent.syncedAiQuestionPermission || null;
+        if (syncedPerm) {
+          delete consent.syncedAiQuestionPermission;
+        }
+
         const io = req.app.locals.io;
         if (io) {
           io.to(roomChannelName(req.params.roomId)).emit('consent:updated', {
             roomId: req.params.roomId,
             consent,
           });
+          if (syncedPerm) {
+            io.to(roomChannelName(req.params.roomId)).emit('ai:permission-updated', {
+              roomId: req.params.roomId,
+              aiQuestionPermission: syncedPerm,
+            });
+          }
         }
 
-        return res.status(200).json({ consent });
+        return res.status(200).json({
+          consent,
+          ...(syncedPerm ? { aiQuestionPermission: syncedPerm } : {}),
+        });
       } catch (err) {
         return next(err);
       }

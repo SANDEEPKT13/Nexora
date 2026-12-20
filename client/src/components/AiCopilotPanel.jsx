@@ -221,57 +221,9 @@ export function AiCopilotPanel({
 
   const permBadge = PERMISSION_BADGE[permissionStatus] || PERMISSION_BADGE.pending;
 
-  // --- CANDIDATE VIEW (never accesses or renders AI-generated questions) ---
+  // --- CANDIDATE VIEW (hidden completely — interviewer-only panel) ---
   if (!isInterviewer) {
-    return (
-      <section className="rounded-2xl border border-slate-800 bg-slate-900/70 p-5">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-400">
-            AI Resume Analysis Permission
-          </p>
-          <span className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium ${permBadge.cls}`}>
-            {permBadge.label}
-          </span>
-        </div>
-
-        <p className="mt-2 text-sm leading-relaxed text-slate-300">
-          Allow NEXORA to send your minimized resume text (contact details redacted) and role
-          profile to an external AI model so the interviewer can generate tailored interview
-          questions. This permission covers resume analysis only — live audio transcription and
-          answer evaluation require separate dual consent in the Live Transcription panel above.
-        </p>
-
-        {permError ? (
-          <div className="mt-3 rounded-lg border border-rose-500/40 bg-rose-500/10 px-3 py-2 text-xs text-rose-200">
-            {permError}
-          </div>
-        ) : null}
-
-        {!isCompleted ? (
-          <div className="mt-4 flex flex-wrap gap-2">
-            {permissionStatus !== 'granted' ? (
-              <button
-                type="button"
-                onClick={() => handlePermissionDecision('grant')}
-                disabled={updatingPerm}
-                className="cursor-pointer rounded-lg bg-emerald-500 px-3.5 py-2 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
-              >
-                {updatingPerm ? 'Saving...' : 'Allow AI analysis'}
-              </button>
-            ) : (
-              <button
-                type="button"
-                onClick={() => handlePermissionDecision('revoke')}
-                disabled={updatingPerm}
-                className="cursor-pointer rounded-lg border border-rose-500/40 bg-rose-500/15 px-3.5 py-2 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-60"
-              >
-                {updatingPerm ? 'Updating...' : 'Revoke permission'}
-              </button>
-            )}
-          </div>
-        ) : null}
-      </section>
-    );
+    return null;
   }
 
   // --- INTERVIEWER-ONLY AI COPILOT VIEW ---

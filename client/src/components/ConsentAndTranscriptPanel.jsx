@@ -81,6 +81,43 @@ export function ConsentAndTranscriptPanel({
 
   const badge = CAPTURE_BADGE[captureStatus] || CAPTURE_BADGE.waiting;
 
+  // --- CANDIDATE VIEW: minimal consent button only (no transcript panel) ---
+  if (myRole !== 'interviewer') {
+    if (isCompleted) return null;
+    return (
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-800 bg-slate-900/70 px-4 py-3">
+        <span className="text-xs text-slate-300">
+          {myDecision === 'granted'
+            ? 'Consent granted for transcription & AI interview assistance'
+            : 'Allow live transcription & AI interview assistance'}
+        </span>
+
+        <div className="flex items-center gap-2">
+          {error ? <span className="text-[11px] text-rose-300">{error}</span> : null}
+          {myDecision !== 'granted' ? (
+            <button
+              type="button"
+              onClick={() => handleDecision('grant')}
+              disabled={submitting}
+              className="cursor-pointer rounded-lg bg-emerald-500 px-3.5 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-emerald-400 disabled:opacity-60"
+            >
+              {submitting ? 'Saving...' : 'Grant transcript consent'}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => handleDecision('revoke')}
+              disabled={submitting}
+              className="cursor-pointer rounded-lg border border-rose-500/50 bg-rose-500/15 px-3.5 py-1.5 text-xs font-medium text-rose-200 transition hover:bg-rose-500/25 disabled:opacity-60"
+            >
+              {submitting ? 'Stopping...' : 'Revoke consent'}
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+
   return (
     <section className="rounded-2xl border border-slate-800 bg-slate-900/75 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-3.5">

@@ -174,7 +174,39 @@ export async function recordConsentDecision({ roomId, user, decision, config }) 
     await doc.save();
   }
 
-  return serializeConsent(doc, config);
+  // Unified candidate consent (approved UX update): granting transcript consent
+  // also grants AI resume-analysis permission; denying/revoking revokes it.
+  let syncedPermission = null;
+  if (roleKey === 'candidate') {
+    const nextPermStatus = decision === 'grant' ? 'granted' : 'revoked';
+    const updatedRoom = await InterviewRoom.findByIdAndUpdate(
+      roomId,
+      {
+        $set: {
+          aiQuestionPermission: {
+            status: nextPermStatus,
+            updatedAt: now,
+            updatedBy: user._id,
+          },
+        },
+      },
+      { returnDocument: 'after' }
+    )
+      .select('aiQuestionPermission')
+      .lean();
+    if (updatedRoom?.aiQuestionPermission) {
+      syncedPermission = {
+        status: updatedRoom.aiQuestionPermission.status,
+        updatedAt: updatedRoom.aiQuestionPermission.updatedAt,
+      };
+    }
+  }
+
+  const serialized = serializeConsent(doc, config);
+  if (syncedPermission) {
+    serialized.syncedAiQuestionPermission = syncedPermission;
+  }
+  return serialized;
 }
 
 /**

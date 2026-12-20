@@ -223,9 +223,9 @@ describe('dual consent, chunked STT, deduplication, and revocation races (MongoD
     assert.equal(candGrant.body.consent.overallState, 'active');
     assert.ok(candGrant.body.consent.activeSessionId);
 
-    // Resume-analysis permission remains strictly separate (still pending!)
+    // Unified candidate consent now also grants AI resume-analysis permission.
     const roomCheck = await apiJson(httpServer, `/api/rooms/${room.id}`, { token: host.token });
-    assert.equal(roomCheck.body.room.aiQuestionPermission.status, 'pending');
+    assert.equal(roomCheck.body.room.aiQuestionPermission.status, 'granted');
 
     // Unauthorized outsider denied on all consent/transcript endpoints
     assert.equal((await apiJson(httpServer, `/api/rooms/${room.id}/consent`, { token: eve.token })).status, 403);
