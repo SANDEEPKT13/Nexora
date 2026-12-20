@@ -21,12 +21,25 @@ export function createAiClient(config) {
   const timeoutMs = config.AI_SERVICE_TIMEOUT_MS || 15000;
   const maxRetries = config.AI_SERVICE_MAX_RETRIES ?? 1;
 
-  async function requestWithRetry(path, buildFetchOptions, customTimeoutMs = null) {
+  async function requestWithRetry(
+    path,
+    buildFetchOptions,
+    customTimeoutMs = null,
+    externalSignal = null
+  ) {
     let lastError = null;
     const effectiveTimeout = customTimeoutMs || timeoutMs;
 
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      if (externalSignal?.aborted) {
+        throw new AppError(499, 'REQUEST_ABORTED', 'Request cancelled due to consent revocation');
+      }
+
       const controller = new AbortController();
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal) {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
       const timer = setTimeout(() => controller.abort(), effectiveTimeout);
 
       try {
@@ -43,6 +56,7 @@ export function createAiClient(config) {
         });
 
         clearTimeout(timer);
+        if (externalSignal) externalSignal.removeEventListener('abort', onExternalAbort);
 
         if (RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxRetries) {
           await delay(250 * 2 ** attempt);
@@ -90,6 +104,10 @@ export function createAiClient(config) {
         if (!isAbort && attempt < maxRetries) {
           await delay(250 * 2 ** attempt);
           continue;
+        }
+
+        if (externalSignal?.aborted) {
+          throw new AppError(499, 'REQUEST_ABORTED', 'Request cancelled due to consent revocation');
         }
 
         if (isAbort) {
@@ -152,6 +170,29 @@ export function createAiClient(config) {
           body: JSON.stringify(payload),
         }),
         Math.max(timeoutMs, 60000)
+      );
+    },
+
+    /**
+     * Forwards an authorized participant audio chunk to FastAPI for STT.
+     * Supports external AbortSignal so consent revocation cancels in-flight requests.
+     */
+    async transcribeAudioChunk({ buffer, filename, mimeType, roomId, chunkId, signal }) {
+      return requestWithRetry(
+        '/v1/stt/transcribe-chunk',
+        () => {
+          const form = new FormData();
+          const blob = new Blob([buffer], { type: mimeType || 'audio/webm' });
+          form.append('file', blob, filename || 'chunk.webm');
+          if (roomId) form.append('room_id', String(roomId));
+          if (chunkId) form.append('chunk_id', String(chunkId));
+          return {
+            method: 'POST',
+            body: form,
+          };
+        },
+        Math.max(timeoutMs, 30000),
+        signal || null
       );
     },
   };

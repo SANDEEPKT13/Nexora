@@ -139,6 +139,33 @@ const envSchema = z
       .min(0)
       .max(3)
       .default(1),
+
+    // Module 8 — Live STT & explicit dual consent policy configuration
+    CONSENT_POLICY_VERSION: z.string().min(1).default('consent-v1.0'),
+    TRANSCRIPT_RETENTION_DAYS: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(365)
+      .default(30),
+    MAX_AUDIO_CHUNK_MB: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(10)
+      .default(5),
+    MAX_AUDIO_CHUNK_DURATION_MS: z.coerce
+      .number()
+      .int()
+      .min(1000)
+      .max(30000)
+      .default(15000),
+    MAX_CONCURRENT_STT_PER_ROOM: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(8)
+      .default(2),
   })
   .superRefine((data, ctx) => {
     const isProduction = data.NODE_ENV === 'production';
@@ -239,6 +266,7 @@ export function loadEnv(rawEnv = process.env) {
     TURN_URLS: Object.freeze(turnUrls),
     AI_SERVICE_BASE_URL: result.data.AI_SERVICE_BASE_URL.replace(/\/+$/, ''),
     MAX_UPLOAD_SIZE_BYTES: result.data.MAX_UPLOAD_SIZE_MB * 1024 * 1024,
+    MAX_AUDIO_CHUNK_BYTES: result.data.MAX_AUDIO_CHUNK_MB * 1024 * 1024,
     COOKIE_SECURE: cookieSecure,
     isProduction,
   });

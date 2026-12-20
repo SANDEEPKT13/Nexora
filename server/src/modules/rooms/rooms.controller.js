@@ -13,6 +13,7 @@ import { AppError } from '../../utils/AppError.js';
 import { buildIceServers } from '../../utils/iceConfig.js';
 import { roomChannelName } from '../../sockets/channels.js';
 import { markRoomQuestionSetsStale } from '../questions/questions.service.js';
+import { stopConsentSessionOnRoomEnd } from '../transcription/consent.service.js';
 
 export function createRoomsController(config) {
   return {
@@ -90,9 +91,20 @@ export function createRoomsController(config) {
     async end(req, res, next) {
       try {
         const room = await endInterview(req.params.roomId, req.user);
+        const stoppedConsent = await stopConsentSessionOnRoomEnd(
+          req.params.roomId,
+          req.user._id,
+          config
+        );
 
         const io = req.app.locals.io;
         if (io) {
+          if (stoppedConsent) {
+            io.to(roomChannelName(room.id)).emit('consent:updated', {
+              roomId: room.id,
+              consent: stoppedConsent,
+            });
+          }
           io.to(roomChannelName(room.id)).emit('room:ended', {
             roomId: room.id,
             status: room.status,
