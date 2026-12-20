@@ -5,7 +5,7 @@ Examples:
   python -m evals.runner --workflow all --mode offline
 
   # Opt-in live Groq evaluation (requires GROQ_API_KEY + --allow-live-api):
-  python -m evals.runner --workflow answer_evaluation --mode live --allow-live-api --model llama-3.1-8b-instant
+  python -m evals.runner --workflow answer_evaluation --mode live --allow-live-api --model openai/gpt-oss-20b
 """
 
 import argparse

@@ -18,7 +18,7 @@ Set-Location ai-service
 .\.venv\Scripts\python.exe -m evals.runner --workflow all --mode offline --fail-on-regression
 
 # Opt-in live Groq evaluation (requires GROQ_API_KEY in ai-service/.env + --allow-live-api):
-.\.venv\Scripts\python.exe -m evals.runner --workflow answer_evaluation --mode live --allow-live-api --model llama-3.1-8b-instant
+.\.venv\Scripts\python.exe -m evals.runner --workflow answer_evaluation --mode live --allow-live-api --model openai/gpt-oss-20b
 ```
 
 ## Important Honesty Rule

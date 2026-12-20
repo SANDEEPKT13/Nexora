@@ -28,10 +28,10 @@ class Settings(BaseSettings):
     # Shared secret authenticating internal requests from Node.js (server/).
     internal_service_secret: str = Field(default="", min_length=0)
 
-    # Centralized Groq LLM configuration (configured here; invoked starting Module 7).
+    # Centralized Groq LLM configuration (shared GROQ_API_KEY for both LLM & Whisper STT).
     groq_api_key: Optional[str] = None
-    groq_model_fast: str = "llama-3.1-8b-instant"
-    groq_model_strong: str = "llama-3.3-70b-versatile"
+    groq_model_fast: str = "openai/gpt-oss-20b"
+    groq_model_strong: str = "openai/gpt-oss-120b"
     llm_temperature: float = Field(default=0.2, ge=0.0, le=2.0)
     llm_timeout_seconds: float = Field(default=30.0, gt=0.0, le=120.0)
     llm_max_retries: int = Field(default=2, ge=0, le=5)
