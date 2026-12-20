@@ -11,6 +11,8 @@ import { createTranscriptionRouter } from './modules/transcription/transcription
 import { createEvaluationsRouter } from './modules/evaluations/evaluations.routes.js';
 import { createReportsRouter } from './modules/reports/reports.routes.js';
 import { createJobsRouter } from './modules/jobs/jobs.routes.js';
+import { createPrivacyRouter } from './modules/privacy/privacy.routes.js';
+import { sanitizeNoSqlInput } from './middleware/sanitizeInput.js';
 import { createStorageService } from './services/storage/index.js';
 import { createAiClient } from './services/aiClient/index.js';
 import { createJobQueue } from './services/jobs/queue.js';
@@ -53,6 +55,8 @@ export function createApp(config, { storage, aiClient, jobQueue } = {}) {
 
   // Guard JSON parsing with a strict payload ceiling to avoid memory abuse.
   app.use(express.json({ limit: '1mb' }));
+  // Defense-in-depth NoSQL operator-injection sanitization.
+  app.use(sanitizeNoSqlInput);
   // Parse HttpOnly refresh cookies for auth endpoints.
   app.use(cookieParser());
 
@@ -70,6 +74,7 @@ export function createApp(config, { storage, aiClient, jobQueue } = {}) {
   app.use('/api/rooms', createTranscriptionRouter(config, aiServiceClient));
   app.use('/api/rooms', createEvaluationsRouter(config, aiServiceClient));
   app.use('/api/rooms', createReportsRouter(config, aiServiceClient));
+  app.use('/api/rooms', createPrivacyRouter(config, storageService));
   app.use('/api/jobs', createJobsRouter(config, queueService, storageService, aiServiceClient));
 
   app.use(notFoundHandler);

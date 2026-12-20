@@ -115,9 +115,16 @@ const envSchema = z
     TURN_USERNAME: z.string().optional().default(''),
     TURN_CREDENTIAL: z.string().optional().default(''),
 
-    // Module 5 — Secure file sharing & resume upload configuration
-    STORAGE_DRIVER: z.enum(['local']).default('local'),
+    // Module 5 / 11D — File storage (local for dev, private S3-compatible for prod)
+    STORAGE_DRIVER: z.enum(['local', 's3']).default('local'),
     LOCAL_UPLOAD_DIR: z.string().min(1).default('./uploads'),
+    S3_BUCKET: z.string().optional().default(''),
+    S3_REGION: z.string().optional().default('us-east-1'),
+    S3_ENDPOINT: z.string().optional().default(''),
+    S3_ACCESS_KEY_ID: z.string().optional().default(''),
+    S3_SECRET_ACCESS_KEY: z.string().optional().default(''),
+    S3_FORCE_PATH_STYLE: z.enum(['true', 'false']).optional().default('false'),
+    S3_SSE: z.string().optional().default('AES256'),
     MAX_UPLOAD_SIZE_MB: z.coerce
       .number()
       .int()
@@ -249,6 +256,13 @@ const envSchema = z
         message: 'INTERNAL_SERVICE_SECRET must be set to a strong value in production',
       });
     }
+    if (data.STORAGE_DRIVER === 's3' && !data.S3_BUCKET.trim()) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['S3_BUCKET'],
+        message: 'S3_BUCKET is required when STORAGE_DRIVER is "s3"',
+      });
+    }
   });
 
 function PLACEHOLDER_MARKERS_MATCH(value) {
@@ -299,6 +313,7 @@ export function loadEnv(rawEnv = process.env) {
     COOKIE_SECURE: cookieSecure,
     REDIS_ENABLED: result.data.REDIS_ENABLED === 'true',
     JOB_FALLBACK_SYNC: result.data.JOB_FALLBACK_SYNC === 'true',
+    S3_FORCE_PATH_STYLE: result.data.S3_FORCE_PATH_STYLE === 'true',
     isProduction,
   });
 }
