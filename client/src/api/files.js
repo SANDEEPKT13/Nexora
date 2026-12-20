@@ -67,3 +67,15 @@ export async function updatePreparationRequest(roomId, payload) {
   const response = await apiClient.patch(`/rooms/${roomId}/preparation`, payload);
   return response.data;
 }
+
+export async function parseResumeRequest(roomId) {
+  const response = await apiClient.post(`/rooms/${roomId}/resume/parse`, null, {
+    timeout: 60000,
+  });
+  return response.data;
+}
+
+export async function getExtractedResumeRequest(roomId) {
+  const response = await apiClient.get(`/rooms/${roomId}/resume/extracted`);
+  return response.data;
+}

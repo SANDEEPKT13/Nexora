@@ -2,11 +2,27 @@ import { useEffect, useRef, useState } from 'react';
 import {
   deleteRoomFileRequest,
   downloadAuthorizedFile,
+  getExtractedResumeRequest,
+  parseResumeRequest,
   updatePreparationRequest,
   uploadCandidateResumeRequest,
   uploadSharedFileRequest,
 } from '../api/files.js';
 import { formatBytes } from '../utils/formatBytes.js';
+
+const PARSE_STATUS_STYLES = {
+  pending: 'border-slate-700 bg-slate-900 text-slate-300',
+  processing: 'border-sky-400/40 bg-sky-500/15 text-sky-200',
+  completed: 'border-emerald-500/40 bg-emerald-500/15 text-emerald-200',
+  failed: 'border-rose-500/40 bg-rose-500/15 text-rose-200',
+};
+
+const PARSE_STATUS_LABELS = {
+  pending: 'Not parsed',
+  processing: 'Parsing...',
+  completed: 'Parsed',
+  failed: 'Parse failed',
+};
 
 const EXPERIENCE_OPTIONS = [
   { value: '', label: 'Select level' },
@@ -55,6 +71,12 @@ export function FilesAndPrepPanel({
   const [panelError, setPanelError] = useState('');
   const [panelNotice, setPanelNotice] = useState('');
 
+  // Module 6 — Resume parsing & extracted text preview state
+  const [parsingResume, setParsingResume] = useState(false);
+  const [previewOpen, setPreviewOpen] = useState(false);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewData, setPreviewData] = useState(null);
+
   // Preparation form state synced from server room payload
   const [expLevel, setExpLevel] = useState(room.preparation?.candidateExperienceLevel || '');
   const [skillsText, setSkillsText] = useState(
@@ -73,6 +95,12 @@ export function FilesAndPrepPanel({
     setSummary(room.preparation?.candidateSummary || '');
     setJobDescription(room.preparation?.jobDescription || '');
   }, [room.preparation]);
+
+  // Clear stale preview whenever the active resume is replaced or deleted.
+  useEffect(() => {
+    setPreviewOpen(false);
+    setPreviewData(null);
+  }, [activeResume?.id]);
 
   const showNotice = (msg) => {
     setPanelNotice(msg);
@@ -132,6 +160,52 @@ export function FilesAndPrepPanel({
       showNotice(`Removed "${fileItem.originalName}"`);
     } catch (err) {
       setPanelError(err.normalized?.message || 'Failed to delete file.');
+    }
+  };
+
+  const handleParseResume = async () => {
+    if (!activeResume || isCompleted) return;
+    setPanelError('');
+    setParsingResume(true);
+    try {
+      const data = await parseResumeRequest(room.id);
+      if (data?.stale) {
+        showNotice('Resume changed while parsing; please parse the new version.');
+        return;
+      }
+      if (data?.activeResume) {
+        onResumeUpdated?.(data.activeResume);
+        const status = data.activeResume.resumeParsing?.status;
+        if (status === 'completed') {
+          showNotice('Resume text extracted successfully');
+        }
+      }
+    } catch (err) {
+      setPanelError(
+        err.normalized?.message ||
+          'Unable to parse resume right now. Your interview can continue normally.'
+      );
+    } finally {
+      setParsingResume(false);
+    }
+  };
+
+  const handleTogglePreview = async () => {
+    if (previewOpen) {
+      setPreviewOpen(false);
+      return;
+    }
+
+    setPanelError('');
+    setPreviewLoading(true);
+    try {
+      const data = await getExtractedResumeRequest(room.id);
+      setPreviewData(data);
+      setPreviewOpen(true);
+    } catch (err) {
+      setPanelError(err.normalized?.message || 'Unable to load extracted resume text.');
+    } finally {
+      setPreviewLoading(false);
     }
   };
 
@@ -230,37 +304,138 @@ export function FilesAndPrepPanel({
       {tab === 'resume' ? (
         <div className="mt-4 space-y-4">
           {activeResume ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-700/80 bg-slate-950/60 p-4">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-400">
-                  Active Resume (PDF)
-                </p>
-                <p className="mt-1 truncate text-sm font-medium text-white">
-                  {activeResume.originalName}
-                </p>
-                <p className="mt-0.5 text-xs text-slate-400">
-                  {formatBytes(activeResume.sizeBytes)} · Uploaded by{' '}
-                  {activeResume.uploaderName} · {formatTime(activeResume.uploadedAt)}
-                </p>
-              </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleDownload(activeResume)}
-                  className="cursor-pointer rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
-                >
-                  Download PDF
-                </button>
-                {!isCompleted && (isCandidate || isInterviewer) ? (
+            <div className="space-y-3 rounded-xl border border-slate-700/80 bg-slate-950/60 p-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs font-semibold uppercase tracking-[0.14em] text-emerald-400">
+                      Active Resume (PDF)
+                    </p>
+                    {(() => {
+                      const st = activeResume.resumeParsing?.status || 'pending';
+                      return (
+                        <span
+                          className={`rounded-full border px-2 py-0.5 text-[11px] font-medium ${
+                            PARSE_STATUS_STYLES[st] || PARSE_STATUS_STYLES.pending
+                          }`}
+                        >
+                          {PARSE_STATUS_LABELS[st] || st}
+                        </span>
+                      );
+                    })()}
+                  </div>
+                  <p className="mt-1 truncate text-sm font-medium text-white">
+                    {activeResume.originalName}
+                  </p>
+                  <p className="mt-0.5 text-xs text-slate-400">
+                    {formatBytes(activeResume.sizeBytes)} · Uploaded by{' '}
+                    {activeResume.uploaderName} · {formatTime(activeResume.uploadedAt)}
+                    {activeResume.resumeParsing?.pageCount > 0
+                      ? ` · ${activeResume.resumeParsing.pageCount} page${
+                          activeResume.resumeParsing.pageCount === 1 ? '' : 's'
+                        }`
+                      : ''}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  {!isCompleted ? (
+                    <button
+                      type="button"
+                      onClick={handleParseResume}
+                      disabled={
+                        parsingResume || activeResume.resumeParsing?.status === 'processing'
+                      }
+                      className="cursor-pointer rounded-lg border border-sky-400/40 bg-sky-500/15 px-3 py-1.5 text-xs font-semibold text-sky-200 transition hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {parsingResume || activeResume.resumeParsing?.status === 'processing'
+                        ? 'Parsing...'
+                        : activeResume.resumeParsing?.status === 'completed'
+                          ? 'Re-parse text'
+                          : activeResume.resumeParsing?.status === 'failed'
+                            ? 'Retry parse'
+                            : 'Parse resume'}
+                    </button>
+                  ) : null}
+
+                  {activeResume.resumeParsing?.status === 'completed' ? (
+                    <button
+                      type="button"
+                      onClick={handleTogglePreview}
+                      disabled={previewLoading}
+                      className="cursor-pointer rounded-lg border border-emerald-400/40 bg-emerald-500/15 px-3 py-1.5 text-xs font-medium text-emerald-200 transition hover:bg-emerald-500/25 disabled:opacity-50"
+                    >
+                      {previewLoading
+                        ? 'Loading...'
+                        : previewOpen
+                          ? 'Hide text'
+                          : 'Preview text'}
+                    </button>
+                  ) : null}
+
                   <button
                     type="button"
-                    onClick={() => handleDelete(activeResume)}
-                    className="cursor-pointer rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:border-rose-500/50 hover:bg-rose-500/10"
+                    onClick={() => handleDownload(activeResume)}
+                    className="cursor-pointer rounded-lg bg-sky-500 px-3 py-1.5 text-xs font-semibold text-slate-950 transition hover:bg-sky-400"
                   >
-                    Remove
+                    Download PDF
                   </button>
-                ) : null}
+                  {!isCompleted && (isCandidate || isInterviewer) ? (
+                    <button
+                      type="button"
+                      onClick={() => handleDelete(activeResume)}
+                      className="cursor-pointer rounded-lg border border-slate-700 px-3 py-1.5 text-xs font-medium text-rose-300 transition hover:border-rose-500/50 hover:bg-rose-500/10"
+                    >
+                      Remove
+                    </button>
+                  ) : null}
+                </div>
               </div>
+
+              {/* Extraction error / scanned PDF guidance */}
+              {activeResume.resumeParsing?.status === 'failed' &&
+              activeResume.resumeParsing?.errorMessage ? (
+                <div
+                  role="alert"
+                  className="rounded-lg border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs leading-relaxed text-rose-200"
+                >
+                  <strong className="font-semibold">
+                    {activeResume.resumeParsing.errorCode === 'SCANNED_PDF'
+                      ? 'Scanned PDF detected: '
+                      : activeResume.resumeParsing.errorCode === 'ENCRYPTED_PDF'
+                        ? 'Protected PDF: '
+                        : 'Extraction failed: '}
+                  </strong>
+                  {activeResume.resumeParsing.errorMessage}
+                </div>
+              ) : null}
+
+              {/* Extraction warnings (truncation, page cap, etc.) */}
+              {activeResume.resumeParsing?.warnings?.length > 0 ? (
+                <ul className="space-y-1 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3.5 py-2 text-xs text-amber-200">
+                  {activeResume.resumeParsing.warnings.map((warning, idx) => (
+                    <li key={idx}>• {warning}</li>
+                  ))}
+                </ul>
+              ) : null}
+
+              {/* Safe plain-text preview (untrusted content — never rendered as HTML) */}
+              {previewOpen && previewData ? (
+                <div className="rounded-lg border border-slate-800 bg-slate-950 p-3">
+                  <div className="mb-2 flex items-center justify-between text-[11px] text-slate-400">
+                    <span>
+                      Extracted Text Preview (untrusted document data) · {previewData.charCount}{' '}
+                      chars · {previewData.pageCount} page
+                      {previewData.pageCount === 1 ? '' : 's'}
+                    </span>
+                    {previewData.truncated ? (
+                      <span className="text-amber-300">Truncated</span>
+                    ) : null}
+                  </div>
+                  <pre className="max-h-64 overflow-y-auto whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-slate-200">
+                    {previewData.extractedText || 'No extracted text available.'}
+                  </pre>
+                </div>
+              ) : null}
             </div>
           ) : (
             <div className="rounded-xl border border-dashed border-slate-800 bg-slate-950/40 p-5 text-center text-xs text-slate-400">
