@@ -21,6 +21,7 @@ import { StatusBadge } from '../components/StatusBadge.jsx';
 import { VideoTile } from '../components/VideoTile.jsx';
 import { PreJoinLobby } from '../components/PreJoinLobby.jsx';
 import { FilesAndPrepPanel } from '../components/FilesAndPrepPanel.jsx';
+import { AiCopilotPanel } from '../components/AiCopilotPanel.jsx';
 
 const ROOM_STATUS_BADGE = {
   waiting: { tone: 'checking', label: 'Waiting' },
@@ -86,6 +87,7 @@ export function InterviewRoomPage() {
   // Module 5 — Shared files, active resume & chat attachment state
   const [sharedFiles, setSharedFiles] = useState([]);
   const [activeResume, setActiveResume] = useState(null);
+  const [questionSet, setQuestionSet] = useState(null);
   const [chatUploading, setChatUploading] = useState(false);
   const [chatUploadProgress, setChatUploadProgress] = useState(0);
   const [chatDragActive, setChatDragActive] = useState(false);
@@ -310,6 +312,39 @@ export function InterviewRoomPage() {
       setRoom((prev) => (prev ? { ...prev, preparation: payload.preparation } : prev));
     };
 
+    const handleAiPermissionUpdated = (payload) => {
+      if (payload?.roomId !== room.id || !payload.aiQuestionPermission) return;
+      setRoom((prev) =>
+        prev ? { ...prev, aiQuestionPermission: payload.aiQuestionPermission } : prev
+      );
+    };
+
+    const handleQuestionsReady = (payload) => {
+      if (payload?.roomId !== room.id || !payload.questionSet) return;
+      setQuestionSet(payload.questionSet);
+    };
+
+    const handleQuestionsStatus = (payload) => {
+      if (payload?.roomId !== room.id) return;
+      setQuestionSet((prev) =>
+        payload.questionSet
+          ? payload.questionSet
+          : prev
+            ? {
+                ...prev,
+                status: payload.status,
+                errorCode: payload.errorCode || null,
+                errorMessage: payload.errorMessage || null,
+              }
+            : null
+      );
+    };
+
+    const handleQuestionsStale = (payload) => {
+      if (payload?.roomId !== room.id) return;
+      setQuestionSet((prev) => (prev ? { ...prev, isStale: true } : prev));
+    };
+
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
     socket.io.on('reconnect_attempt', handleReconnectAttempt);
@@ -323,6 +358,10 @@ export function InterviewRoomPage() {
     socket.on('file:resume-updated', handleResumeUpdated);
     socket.on('file:deleted', handleFileDeleted);
     socket.on('room:preparation-updated', handlePreparationUpdated);
+    socket.on('ai:permission-updated', handleAiPermissionUpdated);
+    socket.on('ai:questions-ready', handleQuestionsReady);
+    socket.on('ai:questions-status', handleQuestionsStatus);
+    socket.on('ai:questions-stale', handleQuestionsStale);
 
     setSocketState('connecting');
     socket.connect();
@@ -343,6 +382,10 @@ export function InterviewRoomPage() {
       socket.off('file:resume-updated', handleResumeUpdated);
       socket.off('file:deleted', handleFileDeleted);
       socket.off('room:preparation-updated', handlePreparationUpdated);
+      socket.off('ai:permission-updated', handleAiPermissionUpdated);
+      socket.off('ai:questions-ready', handleQuestionsReady);
+      socket.off('ai:questions-status', handleQuestionsStatus);
+      socket.off('ai:questions-stale', handleQuestionsStale);
       socket.disconnect();
       socketRef.current = null;
       setSocketInstance(null);
@@ -816,36 +859,16 @@ export function InterviewRoomPage() {
               }}
             />
 
-            {/* AI Copilot Placeholder (role-aware) */}
-            {isInterviewer ? (
-              <div className="rounded-2xl border border-sky-500/25 bg-sky-950/20 p-5">
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-xs font-semibold uppercase tracking-[0.18em] text-sky-400">
-                    Interviewer-Only Channel Active
-                  </p>
-                  <span className="rounded-full border border-sky-500/30 bg-sky-500/10 px-2.5 py-0.5 text-[11px] text-sky-200">
-                    Placeholder · Modules 6–9
-                  </span>
-                </div>
-                <h2 className="mt-2 text-base font-semibold text-white">
-                  AI Interview Copilot
-                </h2>
-                <p className="mt-1.5 text-sm leading-relaxed text-slate-300">
-                  Tailored questions, consent-gated transcripts, live answer evaluations, and
-                  follow-up suggestions will appear here in later modules.
-                </p>
-              </div>
-            ) : (
-              <div className="rounded-2xl border border-slate-800 bg-slate-900/60 p-5">
-                <p className="text-xs font-semibold uppercase tracking-[0.18em] text-emerald-400">
-                  Privacy &amp; Consent Notice
-                </p>
-                <p className="mt-2 text-sm leading-relaxed text-slate-300">
-                  Media flows directly peer-to-peer via WebRTC. No recording, transcription, or
-                  AI evaluation is active. Explicit dual consent is required in Module 8.
-                </p>
-              </div>
-            )}
+            {/* Module 7 — Role-Aware AI Copilot (Interviewer) / Permission Card (Candidate) */}
+            <AiCopilotPanel
+              room={room}
+              isCompleted={isCompleted}
+              questionSet={questionSet}
+              onQuestionSetChange={setQuestionSet}
+              onPermissionChange={(aiQuestionPermission) => {
+                setRoom((prev) => (prev ? { ...prev, aiQuestionPermission } : prev));
+              }}
+            />
           </div>
 
           {/* Right: Real-Time Chat Panel (works before, during, and after the call) */}
