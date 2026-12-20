@@ -56,6 +56,12 @@ class Settings(BaseSettings):
     eval_max_attempts: int = Field(default=2, ge=1, le=3)
     eval_timeout_seconds: float = Field(default=20.0, gt=0.0, le=60.0)
 
+    # Post-interview report generation (Module 10 — optional separate model override).
+    groq_model_report: Optional[str] = None
+    report_max_context_chars: int = Field(default=24000, ge=2000, le=80000)
+    report_max_attempts: int = Field(default=2, ge=1, le=3)
+    report_timeout_seconds: float = Field(default=45.0, gt=0.0, le=120.0)
+
     @field_validator("internal_service_secret")
     @classmethod
     def validate_internal_secret(cls, value: str, info) -> str:

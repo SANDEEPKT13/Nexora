@@ -8,7 +8,7 @@ from typing import Literal, Optional
 
 from app.core.config import Settings
 
-ModelTier = Literal["fast", "strong"]
+ModelTier = Literal["fast", "strong", "report"]
 
 
 class LLMProvider:
@@ -23,6 +23,8 @@ class LLMProvider:
     def resolve_model_name(self, tier: ModelTier = "strong") -> str:
         if tier == "fast":
             return self._settings.groq_model_fast
+        if tier == "report":
+            return (self._settings.groq_model_report or "").strip() or self._settings.groq_model_strong
         return self._settings.groq_model_strong
 
     def build_chat_model(
