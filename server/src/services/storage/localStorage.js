@@ -51,6 +51,11 @@ export function createLocalStorageService(uploadDir) {
       return fs.createReadStream(targetPath);
     },
 
+    async getFileBuffer(storageKey) {
+      const targetPath = resolveSafePath(storageKey);
+      return fsp.readFile(targetPath);
+    },
+
     async deleteFile(storageKey) {
       const targetPath = resolveSafePath(storageKey);
       try {

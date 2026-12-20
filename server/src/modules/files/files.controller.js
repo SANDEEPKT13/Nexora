@@ -4,8 +4,10 @@ import { requireRoomMembership } from '../rooms/rooms.service.js';
 import { roomChannelName } from '../../sockets/channels.js';
 import {
   deleteAuthorizedFile,
+  getActiveResumeExtractedText,
   getAuthorizedFileDownload,
   listRoomFiles,
+  parseActiveResume,
   uploadCandidateResume,
   uploadSharedFile,
 } from './files.service.js';
@@ -45,7 +47,7 @@ export function createUploadMiddleware(config) {
   };
 }
 
-export function createFilesController(config, storage) {
+export function createFilesController(config, storage, aiClient) {
   return {
     // Authorization guard executed BEFORE Multer parses multipart data so
     // non-members cannot force the server to buffer untrusted bytes.
@@ -171,6 +173,43 @@ export function createFilesController(config, storage) {
           });
         }
 
+        return res.status(200).json(result);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async parseResume(req, res, next) {
+      try {
+        const io = req.app.locals.io;
+        const result = await parseActiveResume({
+          roomId: req.params.roomId,
+          user: req.user,
+          storage,
+          aiClient,
+          onStatusChange(activeResume) {
+            if (io) {
+              // Broadcast metadata & status only — never raw extracted resume text.
+              io.to(roomChannelName(req.params.roomId)).emit('file:resume-updated', {
+                roomId: req.params.roomId,
+                activeResume,
+              });
+            }
+          },
+        });
+
+        return res.status(200).json(result);
+      } catch (err) {
+        return next(err);
+      }
+    },
+
+    async getExtractedResume(req, res, next) {
+      try {
+        const result = await getActiveResumeExtractedText({
+          roomId: req.params.roomId,
+          user: req.user,
+        });
         return res.status(200).json(result);
       } catch (err) {
         return next(err);

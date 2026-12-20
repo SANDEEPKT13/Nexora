@@ -124,6 +124,21 @@ const envSchema = z
       .min(1, 'MAX_UPLOAD_SIZE_MB must be between 1 and 50')
       .max(50, 'MAX_UPLOAD_SIZE_MB must be between 1 and 50')
       .default(10),
+
+    // Module 6 — Internal Node.js -> FastAPI AI service integration
+    INTERNAL_SERVICE_SECRET: z.string().optional().default(''),
+    AI_SERVICE_TIMEOUT_MS: z.coerce
+      .number()
+      .int()
+      .min(1000)
+      .max(60000)
+      .default(15000),
+    AI_SERVICE_MAX_RETRIES: z.coerce
+      .number()
+      .int()
+      .min(0)
+      .max(3)
+      .default(1),
   })
   .superRefine((data, ctx) => {
     const isProduction = data.NODE_ENV === 'production';
@@ -158,7 +173,32 @@ const envSchema = z
         message: 'JWT_ACCESS_SECRET cannot use a placeholder value in production',
       });
     }
+
+    const internalSecret = (data.INTERNAL_SERVICE_SECRET || '').trim();
+    if (internalSecret && internalSecret.length < 16) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['INTERNAL_SERVICE_SECRET'],
+        message: 'INTERNAL_SERVICE_SECRET must be at least 16 characters long',
+      });
+    }
+    if (
+      isProduction &&
+      (!internalSecret ||
+        PLACEHOLDER_MARKERS_MATCH(internalSecret))
+    ) {
+      ctx.addIssue({
+        code: 'custom',
+        path: ['INTERNAL_SERVICE_SECRET'],
+        message: 'INTERNAL_SERVICE_SECRET must be set to a strong value in production',
+      });
+    }
   });
+
+function PLACEHOLDER_MARKERS_MATCH(value) {
+  const lowered = value.toLowerCase();
+  return PLACEHOLDER_SECRET_MARKERS.some((marker) => lowered.includes(marker));
+}
 
 /**
  * Parses and validates raw environment input, returning a frozen config object.

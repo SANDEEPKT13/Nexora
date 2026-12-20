@@ -20,7 +20,7 @@ function assertValidObjectId(id, label = 'ID') {
  */
 export function serializeFile(doc) {
   const uploader = doc.uploadedBy;
-  return {
+  const base = {
     id: String(doc._id),
     roomId: String(doc.roomId),
     uploadedBy: String(uploader?._id || uploader),
@@ -34,6 +34,22 @@ export function serializeFile(doc) {
     isActiveResume: Boolean(doc.isActiveResume),
     uploadedAt: doc.uploadedAt,
   };
+
+  if (doc.purpose === 'resume') {
+    const parsing = doc.resumeParsing || {};
+    base.resumeParsing = {
+      status: parsing.status || 'pending',
+      pageCount: parsing.pageCount || 0,
+      charCount: parsing.charCount || 0,
+      truncated: Boolean(parsing.truncated),
+      warnings: Array.isArray(parsing.warnings) ? parsing.warnings : [],
+      errorCode: parsing.errorCode || null,
+      errorMessage: parsing.errorMessage || null,
+      processedAt: parsing.processedAt || null,
+    };
+  }
+
+  return base;
 }
 
 function buildStorageKey(roomId, extension) {
@@ -290,5 +306,222 @@ export async function deleteAuthorizedFile({ roomId, fileId, user, storage }) {
   return {
     deletedFileId: String(fileDoc._id),
     purpose: fileDoc.purpose,
+  };
+}
+
+/**
+ * Triggers PDF text extraction for the room's active resume via FastAPI.
+ *
+ * Concurrency & staleness invariants:
+ * - Atomic `findOneAndUpdate` claiming `status: 'processing'` rejects duplicate calls.
+ * - Result writeback requires `{ _id, roomId, isActiveResume: true }` so replacing or
+ *   deleting a resume mid-parse never persists stale extraction results.
+ */
+export async function parseActiveResume({
+  roomId,
+  user,
+  storage,
+  aiClient,
+  onStatusChange,
+}) {
+  assertValidObjectId(roomId, 'room ID');
+  const room = await InterviewRoom.findById(roomId).lean();
+  if (!room) {
+    throw new AppError(404, 'ROOM_NOT_FOUND', 'Interview room not found');
+  }
+  await requireRoomMembership(roomId, user._id);
+
+  if (room.status === 'completed') {
+    throw new AppError(
+      409,
+      'ROOM_COMPLETED',
+      'Cannot parse resumes after an interview has ended'
+    );
+  }
+
+  const activeResume = await FileRecord.findOne({
+    roomId,
+    purpose: 'resume',
+    isActiveResume: true,
+  })
+    .select('+storageKey')
+    .populate('uploadedBy', 'name')
+    .lean();
+
+  if (!activeResume) {
+    throw new AppError(404, 'RESUME_NOT_FOUND', 'No active resume uploaded for this room');
+  }
+
+  // Atomic processing lock prevents duplicate concurrent requests to FastAPI.
+  const locked = await FileRecord.findOneAndUpdate(
+    {
+      _id: activeResume._id,
+      roomId,
+      purpose: 'resume',
+      isActiveResume: true,
+      'resumeParsing.status': { $ne: 'processing' },
+    },
+    {
+      $set: {
+        'resumeParsing.status': 'processing',
+        'resumeParsing.processingStartedAt': new Date(),
+        'resumeParsing.errorCode': null,
+        'resumeParsing.errorMessage': null,
+        'resumeParsing.warnings': [],
+      },
+    },
+    { returnDocument: 'after' }
+  )
+    .populate('uploadedBy', 'name')
+    .lean();
+
+  if (!locked) {
+    throw new AppError(
+      409,
+      'PARSE_IN_PROGRESS',
+      'Resume parsing is already in progress. Please wait.'
+    );
+  }
+
+  if (onStatusChange) {
+    onStatusChange(serializeFile(locked));
+  }
+
+  let pdfBuffer;
+  try {
+    pdfBuffer = await storage.getFileBuffer(activeResume.storageKey);
+  } catch {
+    const failedDoc = await FileRecord.findOneAndUpdate(
+      { _id: activeResume._id, roomId, isActiveResume: true },
+      {
+        $set: {
+          'resumeParsing.status': 'failed',
+          'resumeParsing.extractedText': '',
+          'resumeParsing.errorCode': 'FILE_MISSING',
+          'resumeParsing.errorMessage': 'Stored resume file could not be read.',
+          'resumeParsing.processedAt': new Date(),
+        },
+      },
+      { returnDocument: 'after' }
+    )
+      .populate('uploadedBy', 'name')
+      .lean();
+
+    if (failedDoc && onStatusChange) {
+      onStatusChange(serializeFile(failedDoc));
+    }
+    throw new AppError(404, 'FILE_MISSING', 'Stored resume file could not be read');
+  }
+
+  let parsePayload;
+  try {
+    parsePayload = await aiClient.parseResumePdf({
+      buffer: pdfBuffer,
+      filename: activeResume.originalName,
+      roomId,
+      fileId: activeResume._id,
+    });
+  } catch (err) {
+    const errorCode = err instanceof AppError ? err.code : 'AI_SERVICE_UNAVAILABLE';
+    const errorMessage =
+      err instanceof AppError
+        ? err.message
+        : 'AI service is unavailable. Your interview can continue normally.';
+
+    const failedDoc = await FileRecord.findOneAndUpdate(
+      { _id: activeResume._id, roomId, isActiveResume: true },
+      {
+        $set: {
+          'resumeParsing.status': 'failed',
+          'resumeParsing.extractedText': '',
+          'resumeParsing.errorCode': errorCode,
+          'resumeParsing.errorMessage': errorMessage,
+          'resumeParsing.processedAt': new Date(),
+        },
+      },
+      { returnDocument: 'after' }
+    )
+      .populate('uploadedBy', 'name')
+      .lean();
+
+    if (!failedDoc) {
+      return { stale: true, activeResume: null };
+    }
+
+    const serialized = serializeFile(failedDoc);
+    if (onStatusChange) onStatusChange(serialized);
+    return { stale: false, activeResume: serialized };
+  }
+
+  const isCompleted = parsePayload?.status === 'completed';
+
+  // Stale-result guard: only persist if this exact resume is still the active one.
+  const updatedDoc = await FileRecord.findOneAndUpdate(
+    { _id: activeResume._id, roomId, isActiveResume: true },
+    {
+      $set: {
+        'resumeParsing.status': isCompleted ? 'completed' : 'failed',
+        'resumeParsing.extractedText': isCompleted ? parsePayload.extracted_text || '' : '',
+        'resumeParsing.pageCount': Number(parsePayload?.page_count) || 0,
+        'resumeParsing.charCount': Number(parsePayload?.char_count) || 0,
+        'resumeParsing.truncated': Boolean(parsePayload?.truncated),
+        'resumeParsing.warnings': Array.isArray(parsePayload?.warnings)
+          ? parsePayload.warnings
+          : [],
+        'resumeParsing.errorCode': isCompleted ? null : parsePayload?.error_code || 'PARSE_FAILED',
+        'resumeParsing.errorMessage': isCompleted
+          ? null
+          : parsePayload?.error_message || 'Unable to extract text from this PDF.',
+        'resumeParsing.processedAt': new Date(),
+      },
+    },
+    { returnDocument: 'after' }
+  )
+    .populate('uploadedBy', 'name')
+    .lean();
+
+  if (!updatedDoc) {
+    // Resume was replaced or deleted while FastAPI was parsing — discard stale result.
+    return { stale: true, activeResume: null };
+  }
+
+  const serialized = serializeFile(updatedDoc);
+  if (onStatusChange) onStatusChange(serialized);
+  return { stale: false, activeResume: serialized };
+}
+
+/**
+ * Returns extracted resume text strictly for authorized members of the room.
+ * Treated as untrusted data — never exposed via Socket.io broadcasts or public URLs.
+ */
+export async function getActiveResumeExtractedText({ roomId, user }) {
+  assertValidObjectId(roomId, 'room ID');
+  await requireRoomMembership(roomId, user._id);
+
+  const activeResume = await FileRecord.findOne({
+    roomId,
+    purpose: 'resume',
+    isActiveResume: true,
+  })
+    .select('+resumeParsing.extractedText')
+    .lean();
+
+  if (!activeResume) {
+    throw new AppError(404, 'RESUME_NOT_FOUND', 'No active resume uploaded for this room');
+  }
+
+  const parsing = activeResume.resumeParsing || {};
+  return {
+    fileId: String(activeResume._id),
+    originalName: activeResume.originalName,
+    status: parsing.status || 'pending',
+    extractedText: parsing.extractedText || '',
+    pageCount: parsing.pageCount || 0,
+    charCount: parsing.charCount || 0,
+    truncated: Boolean(parsing.truncated),
+    warnings: Array.isArray(parsing.warnings) ? parsing.warnings : [],
+    errorCode: parsing.errorCode || null,
+    errorMessage: parsing.errorMessage || null,
+    processedAt: parsing.processedAt || null,
   };
 }

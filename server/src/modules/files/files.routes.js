@@ -5,10 +5,10 @@ import { createFilesController, createUploadMiddleware } from './files.controlle
 /**
  * Room-scoped secure file sharing and resume routes mounted under /api/rooms.
  */
-export function createFilesRouter(config, storage) {
+export function createFilesRouter(config, storage, aiClient) {
   const router = Router();
   const requireAuth = createAuthMiddleware(config);
-  const controller = createFilesController(config, storage);
+  const controller = createFilesController(config, storage, aiClient);
   const uploadSingle = createUploadMiddleware(config);
 
   router.use(requireAuth);
@@ -26,6 +26,8 @@ export function createFilesRouter(config, storage) {
     uploadSingle,
     controller.uploadResume
   );
+  router.post('/:roomId/resume/parse', controller.parseResume);
+  router.get('/:roomId/resume/extracted', controller.getExtractedResume);
   router.get('/:roomId/files/:fileId/download', controller.download);
   router.delete('/:roomId/files/:fileId', controller.remove);
 

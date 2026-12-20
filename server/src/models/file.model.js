@@ -1,6 +1,12 @@
 import mongoose from 'mongoose';
 
 export const FILE_PURPOSES = Object.freeze(['shared', 'resume']);
+export const RESUME_PARSE_STATUSES = Object.freeze([
+  'pending',
+  'processing',
+  'completed',
+  'failed',
+]);
 
 /**
  * Uploaded file metadata record.
@@ -68,6 +74,52 @@ const fileSchema = new mongoose.Schema(
       type: Boolean,
       default: false,
       index: true,
+    },
+    // Module 6 — Resume text extraction lifecycle & untrusted extracted text.
+    // `extractedText` is excluded from default queries and socket broadcasts.
+    resumeParsing: {
+      status: {
+        type: String,
+        enum: RESUME_PARSE_STATUSES,
+        default: 'pending',
+      },
+      extractedText: {
+        type: String,
+        default: '',
+        select: false,
+      },
+      pageCount: {
+        type: Number,
+        default: 0,
+      },
+      charCount: {
+        type: Number,
+        default: 0,
+      },
+      truncated: {
+        type: Boolean,
+        default: false,
+      },
+      warnings: {
+        type: [String],
+        default: [],
+      },
+      errorCode: {
+        type: String,
+        default: null,
+      },
+      errorMessage: {
+        type: String,
+        default: null,
+      },
+      processingStartedAt: {
+        type: Date,
+        default: null,
+      },
+      processedAt: {
+        type: Date,
+        default: null,
+      },
     },
   },
   {

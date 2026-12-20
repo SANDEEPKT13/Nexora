@@ -1,0 +1,141 @@
+import { AppError } from '../../utils/AppError.js';
+
+const RETRYABLE_HTTP_STATUSES = new Set([502, 503, 504]);
+
+function delay(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Reusable internal HTTP client for Node.js -> FastAPI communication.
+ *
+ * Security invariants:
+ * - Only Node.js holds INTERNAL_SERVICE_SECRET; browsers never call FastAPI directly.
+ * - Transfers raw file bytes via multipart FormData (never local paths or remote URLs).
+ * - Uses strict timeouts and bounded retries only for transient network/50x failures
+ *   so an unavailable AI service degrades cleanly without hanging live interviews.
+ */
+export function createAiClient(config) {
+  const baseUrl = config.AI_SERVICE_BASE_URL;
+  const internalSecret = config.INTERNAL_SERVICE_SECRET || '';
+  const timeoutMs = config.AI_SERVICE_TIMEOUT_MS || 15000;
+  const maxRetries = config.AI_SERVICE_MAX_RETRIES ?? 1;
+
+  async function requestWithRetry(path, buildFetchOptions) {
+    let lastError = null;
+
+    for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), timeoutMs);
+
+      try {
+        const options = buildFetchOptions();
+        const headers = {
+          ...(options.headers || {}),
+          ...(internalSecret ? { 'X-Internal-Service-Token': internalSecret } : {}),
+        };
+
+        const response = await fetch(`${baseUrl}${path}`, {
+          ...options,
+          headers,
+          signal: controller.signal,
+        });
+
+        clearTimeout(timer);
+
+        if (RETRYABLE_HTTP_STATUSES.has(response.status) && attempt < maxRetries) {
+          await delay(250 * 2 ** attempt);
+          continue;
+        }
+
+        let data = null;
+        try {
+          data = await response.json();
+        } catch {
+          data = null;
+        }
+
+        if (!response.ok) {
+          const errorCode = data?.error?.code || 'AI_SERVICE_ERROR';
+          const errorMessage =
+            data?.error?.message || `AI service returned HTTP ${response.status}`;
+
+          if (response.status === 401 || response.status === 403) {
+            throw new AppError(
+              502,
+              'AI_SERVICE_AUTH_FAILED',
+              'Internal AI service authentication failed'
+            );
+          }
+
+          throw new AppError(
+            response.status >= 500 ? 503 : response.status,
+            errorCode,
+            errorMessage
+          );
+        }
+
+        return data;
+      } catch (err) {
+        clearTimeout(timer);
+
+        if (err instanceof AppError) {
+          throw err;
+        }
+
+        lastError = err;
+        const isAbort = err?.name === 'AbortError';
+
+        if (!isAbort && attempt < maxRetries) {
+          await delay(250 * 2 ** attempt);
+          continue;
+        }
+
+        if (isAbort) {
+          throw new AppError(
+            504,
+            'AI_SERVICE_TIMEOUT',
+            'The AI service timed out while processing this request'
+          );
+        }
+
+        throw new AppError(
+          503,
+          'AI_SERVICE_UNAVAILABLE',
+          'The AI service is currently unavailable. Your interview can continue normally.'
+        );
+      }
+    }
+
+    throw new AppError(
+      503,
+      'AI_SERVICE_UNAVAILABLE',
+      lastError?.message || 'The AI service is currently unavailable.'
+    );
+  }
+
+  return {
+    async checkReadiness() {
+      return requestWithRetry('/ready', () => ({ method: 'GET' }));
+    },
+
+    /**
+     * Transfers authorized resume PDF bytes to FastAPI for PyMuPDF text extraction.
+     * Never sends filesystem paths or external URLs.
+     */
+    async parseResumePdf({ buffer, filename, roomId, fileId }) {
+      return requestWithRetry('/v1/resumes/parse', () => {
+        const form = new FormData();
+        const blob = new Blob([buffer], { type: 'application/pdf' });
+        form.append('file', blob, filename || 'resume.pdf');
+        if (roomId) form.append('room_id', String(roomId));
+        if (fileId) form.append('file_id', String(fileId));
+
+        return {
+          method: 'POST',
+          body: form,
+        };
+      });
+    },
+  };
+}
