@@ -27,6 +27,8 @@ Success responses return JSON resource objects or `{ data, meta }`. Error respon
 | Module | Method & Path | Auth / Role | Purpose |
 | :- | :--- | :--- | :--- |
 | 1 | `GET /api/health` | Public | Liveness check (`status`, `service`, `env`, `timestamp`; no secrets) |
+| 11B | `GET /api/health/ready` | Public | Readiness check reporting MongoDB & internal auth config readiness (`200`/`503`) |
+| 11B | `GET /api/health/metrics` | `X-Internal-Service-Token` | Protected in-process metrics snapshot (HTTP, sockets, active rooms, STT, AI tokens/latency, memory) |
 | 2 | `POST /api/auth/register` | Public | Create user account (no global role) |
 | 2 | `POST /api/auth/login` | Public | Return short-lived JWT access token + set rotating HTTP-only refresh cookie |
 | 2 | `POST /api/auth/refresh` | Refresh cookie | Rotate refresh token (reuse revokes family) + issue new access token |
@@ -114,6 +116,7 @@ All `/v1/*` routes require internal service authentication (header/token verifie
 | Module | Method & Path | Purpose |
 | :- | :--- | :--- |
 | 1 | `GET /health` | Service liveness check (no secrets, no external calls) |
+| 11B | `GET /metrics` | Authenticated (`X-Internal-Service-Token`) internal AI service metrics snapshot (HTTP, STT, LLM tokens/models/latency) |
 | 6 | `GET /ready` | Readiness check verifying PyMuPDF availability, internal auth config, Groq key presence, and configured `stt_provider` / `stt_model` |
 | 6 | `POST /v1/resumes/parse` | Authenticated (`X-Internal-Service-Token`) multipart PDF byte extraction via PyMuPDF (no paths/URLs, no LLM) |
 | 7 | `POST /v1/questions/generate` | Authenticated internal LangGraph workflow generating 10–15 Pydantic-validated questions (strong model tier) |

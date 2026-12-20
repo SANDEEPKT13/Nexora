@@ -336,3 +336,29 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
 - **Actual Pytest Results:** `pytest -v` -> **37 passed, 7 warnings in 3.88s**.
 - **Limitations:** Live Groq metrics (real LLM label agreement, MAE, grounding, diversity, hallucination, and live audio WER) require running `--mode live --allow-live-api` with a valid `GROQ_API_KEY` in `ai-service/.env` and real recorded speech samples for acoustic WER.
 - **Next Step:** Awaiting approval to plan **Module 11B**.
+
+---
+
+## 2026-12-20 — Module 11B: Observability and Performance Optimization (Complete)
+
+- **Status:** Implemented and verified across Python/Node tests, frontend production build, and local MongoDB + concurrent HTTP benchmarks. Waiting for user approval before Module 11C.
+- **Observability Additions:**
+  - **Express (`server/`):** `src/utils/logger.js` (JSON structured logger with automatic redaction of tokens/secrets/passwords/transcripts/resumes + `AsyncLocalStorage` context), `src/middleware/requestContext.js` (`X-Request-Id` generation & echo + duration/status metrics), `src/utils/metrics.js` (HTTP counts/errors/p95, live Socket.io connections & active rooms, STT failures/latency, AI workflow tokens/models/latency, RSS/heap), `GET /api/health/ready`, and `GET /api/health/metrics` (constant-time `X-Internal-Service-Token`).
+  - **Correlation propagation:** `server/src/services/aiClient/index.js` forwards `X-Request-Id` automatically to FastAPI and records STT/AI metrics without modifying caller signatures.
+  - **FastAPI (`ai-service/`):** `app/core/metrics.py`, `X-Request-Id` HTTP middleware in `app/main.py`, authenticated `GET /metrics` in `app/api/routes/health.py`, metric hooks in `transcription.py`, `evaluations.py`, and `reports.py`.
+  - **Opt-in LangSmith config (`app/core/config.py`, `.env.example`):** `LANGSMITH_TRACING=false`, `LANGSMITH_HIDE_INPUTS=true`, `LANGSMITH_HIDE_OUTPUTS=true` by default so prompts and transcripts never leave the service unintentionally.
+- **Performance Additions:**
+  - Added covering compound index `{ roomId: 1, status: 1, startMs: 1, sequence: 1, _id: 1 }` on `TranscriptSegment` and `{ roomId: 1, status: 1, version: -1 }` on `InterviewReport`.
+  - Added backward-compatible pagination metadata (`limit`/`skip` or `page`/`limit`) on `GET /api/rooms`, `GET /api/rooms/:roomId/transcript`, and `GET /api/rooms/:roomId/evaluations`.
+  - Added reproducible benchmark script `server/scripts/benchmark.js`.
+- **Actual Measured Benchmarks (`Set-Location server; node scripts\benchmark.js`):**
+  - **MongoDB transcript read (600 seeded segments, 30 runs):**
+    - Before (unpaginated, no covering index): `avg = 26.52 ms`, `p50 = 22.69 ms`, `p95 = 49.39 ms` (`600` docs)
+    - After (covering index + `limit=50`): `avg = 4.04 ms`, `p50 = 3.59 ms`, `p95 = 6.72 ms` (`50` docs) — **~6.6x faster average, ~7.3x faster p95**
+  - **Concurrent HTTP burst (`120` reqs, `20` concurrent on `/api/health`):** `253.5 req/s`, `0` errors, `avg = 72 ms`, `p50 = 63.67 ms`, `p95 = 150.02 ms`
+  - **Memory footprint:** `RSS = 125.0 MB`, `heapUsed = 43.6 MB`
+- **Actual Test Results:**
+  - `ai-service/` pytest (`pytest -v`): **39 passed, 7 warnings in 4.14s** (includes new `tests/test_observability.py`).
+  - `server/` tests (`npm test`): **45/45 passed, 0 failed, 0 warnings** (12 suites, 23.0s; includes new `tests/observability.test.js`).
+  - `client/` production build (`npm run build`): **exit code 0**, built in **4.62s** (`dist/index.html` `0.48 kB`, CSS `42.50 kB`, JS `442.81 kB`).
+- **Next Step:** Awaiting approval to plan **Module 11C**.
