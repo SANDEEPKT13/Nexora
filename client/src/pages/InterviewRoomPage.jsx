@@ -96,6 +96,8 @@ export function InterviewRoomPage() {
   const [questionSet, setQuestionSet] = useState(null);
   const [consent, setConsent] = useState(null);
   const [transcriptSegments, setTranscriptSegments] = useState([]);
+  const [evaluations, setEvaluations] = useState([]);
+  const [evalStatus, setEvalStatus] = useState(null);
   const [chatUploading, setChatUploading] = useState(false);
   const [chatUploadProgress, setChatUploadProgress] = useState(0);
   const [chatDragActive, setChatDragActive] = useState(false);
@@ -137,6 +139,17 @@ export function InterviewRoomPage() {
         if (a.startMs !== b.startMs) return a.startMs - b.startMs;
         return (a.sequence || 0) - (b.sequence || 0);
       });
+    });
+  }, []);
+
+  const upsertEvaluation = useCallback((evaluation) => {
+    if (!evaluation?.id) return;
+    setEvaluations((prev) => {
+      const idx = prev.findIndex((item) => item.id === evaluation.id);
+      if (idx === -1) return [evaluation, ...prev];
+      const next = [...prev];
+      next[idx] = evaluation;
+      return next;
     });
   }, []);
 
@@ -394,6 +407,17 @@ export function InterviewRoomPage() {
       setTranscriptSegments([]);
     };
 
+    const handleEvaluationStatus = (payload) => {
+      if (payload?.roomId !== room.id) return;
+      setEvalStatus(payload.status || null);
+    };
+
+    const handleEvaluationReady = (payload) => {
+      if (payload?.roomId !== room.id || !payload.evaluation) return;
+      setEvalStatus(null);
+      upsertEvaluation(payload.evaluation);
+    };
+
     socket.on('connect', handleConnect);
     socket.on('disconnect', handleDisconnect);
     socket.io.on('reconnect_attempt', handleReconnectAttempt);
@@ -414,6 +438,8 @@ export function InterviewRoomPage() {
     socket.on('consent:updated', handleConsentUpdated);
     socket.on('transcript:segment', handleTranscriptSegment);
     socket.on('transcript:deleted', handleTranscriptDeleted);
+    socket.on('ai:evaluation-status', handleEvaluationStatus);
+    socket.on('ai:evaluation-ready', handleEvaluationReady);
 
     setSocketState('connecting');
     socket.connect();
@@ -441,6 +467,8 @@ export function InterviewRoomPage() {
       socket.off('consent:updated', handleConsentUpdated);
       socket.off('transcript:segment', handleTranscriptSegment);
       socket.off('transcript:deleted', handleTranscriptDeleted);
+      socket.off('ai:evaluation-status', handleEvaluationStatus);
+      socket.off('ai:evaluation-ready', handleEvaluationReady);
       socket.disconnect();
       socketRef.current = null;
       setSocketInstance(null);
@@ -937,7 +965,7 @@ export function InterviewRoomPage() {
               onTranscriptCleared={() => setTranscriptSegments([])}
             />
 
-            {/* Module 7 — Role-Aware AI Copilot (Interviewer) / Permission Card (Candidate) */}
+            {/* Modules 7 & 9 — Role-Aware AI Copilot (Interviewer) / Permission Card (Candidate) */}
             <AiCopilotPanel
               room={room}
               isCompleted={isCompleted}
@@ -946,6 +974,12 @@ export function InterviewRoomPage() {
               onPermissionChange={(aiQuestionPermission) => {
                 setRoom((prev) => (prev ? { ...prev, aiQuestionPermission } : prev));
               }}
+              consent={consent}
+              transcriptSegments={transcriptSegments}
+              evaluations={evaluations}
+              evalStatus={evalStatus}
+              onEvaluationsChange={setEvaluations}
+              onEvaluationUpsert={upsertEvaluation}
             />
           </div>
 

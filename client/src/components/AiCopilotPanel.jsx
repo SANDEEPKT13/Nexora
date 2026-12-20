@@ -7,6 +7,7 @@ import {
   updateAiPermissionRequest,
   updateQuestionRequest,
 } from '../api/questions.js';
+import { AnswerEvaluationSection } from './AnswerEvaluationSection.jsx';
 
 const CATEGORY_LABELS = {
   technical: 'Technical',
@@ -40,6 +41,12 @@ export function AiCopilotPanel({
   questionSet,
   onQuestionSetChange,
   onPermissionChange,
+  consent,
+  transcriptSegments,
+  evaluations,
+  evalStatus,
+  onEvaluationsChange,
+  onEvaluationUpsert,
 }) {
   const isInterviewer = room.myRole === 'interviewer';
   const permissionStatus = room.aiQuestionPermission?.status || 'pending';
@@ -230,7 +237,8 @@ export function AiCopilotPanel({
         <p className="mt-2 text-sm leading-relaxed text-slate-300">
           Allow NEXORA to send your minimized resume text (contact details redacted) and role
           profile to an external AI model so the interviewer can generate tailored interview
-          questions. No live audio recording, transcription, or personality scoring occurs.
+          questions. This permission covers resume analysis only — live audio transcription and
+          answer evaluation require separate dual consent in the Live Transcription panel above.
         </p>
 
         {permError ? (
@@ -623,6 +631,19 @@ export function AiCopilotPanel({
           <strong className="text-slate-200">Generate questions</strong> above.
         </p>
       ) : null}
+
+      {/* Module 9 — Interviewer-only Live Answer Evaluation & Follow-Up Suggestions */}
+      <AnswerEvaluationSection
+        roomId={room.id}
+        questionSet={questionSet}
+        consent={consent}
+        transcriptSegments={transcriptSegments}
+        isCompleted={isCompleted}
+        evaluations={evaluations}
+        evalStatus={evalStatus}
+        onEvaluationsChange={onEvaluationsChange}
+        onEvaluationUpsert={onEvaluationUpsert}
+      />
     </section>
   );
 }
