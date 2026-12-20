@@ -79,10 +79,12 @@ flowchart LR
 6. **Mid-interview revocation & race guard:** If either participant revokes consent (or the interview ends), `server/` immediately clears `activeSessionId`, calls `abortRoomSessions(roomId)` (`AbortController` cancellation), and emits `consent:updated` so clients stop recording immediately. Any in-flight STT request also rechecks `verifyActiveConsentSession(roomId, sessionId)` **after** FastAPI returns and discards late results (0 DB writes, 0 broadcasts). The normal peer-to-peer WebRTC call continues undisturbed.
 7. **External provider disclosure:** Revoking consent stops all further capture and discards late/in-flight results, and participants can delete stored transcripts via `DELETE /api/rooms/:roomId/transcript` (alongside TTL `expiresAt` retention). However, audio already transmitted to and processed by Groq cannot be retracted from the external provider.
 
-### 4. Interviewer-Only AI Evaluation (Modules 7 & 9)
-1. Question generation and report generation use job IDs and explicit statuses (`queued` / `processing` / `completed` / `failed`) so the architecture cleanly upgrades to Redis/BullMQ later.
-2. Live evaluation begins as **manual trigger** by the interviewer, then evolves to **automatic turn-based evaluation** using finalized segments and speech-pause detection (never fixed rolling-interval LLM calls).
-3. Results are emitted exclusively to `room:<roomId>:interviewer` and gated behind interviewer-only REST endpoints.
+### 6. Interviewer-Only Live Answer Evaluation (Implemented in Module 9)
+1. Strictly gated to verified **interviewers** (`INTERVIEWER_ONLY` on REST and `room:<roomId>:interviewer` on Socket.io) AND active dual consent (`verifyActiveConsentSession`).
+2. `server/` builds a bounded transcript window (manual selection or trailing contiguous candidate turn), checks `contextHash` to reuse cached results when unchanged, and enforces a per-room concurrency slot (`MAX_CONCURRENT_EVAL_PER_ROOM`, returning `409 EVALUATION_IN_PROGRESS` on overlap).
+3. `server/` calls FastAPI `POST /v1/evaluations/answer` with an `AbortSignal` registered in `transcriptionControl.js`, so revoking consent or ending the interview immediately cancels **both** in-flight STT and in-flight evaluation calls.
+4. FastAPI runs the controlled LangGraph workflow on the **fast model tier** (`groq_model_fast`), skips LLM scoring for insufficient evidence (`null` scores), verifies supporting excerpts verbatim against input segments, and logs metadata only.
+5. `server/` rechecks live consent and matching `activeSessionId` **after** FastAPI returns, discarding late results (0 DB writes, 0 broadcasts). Interviewer overrides and notes are saved in `interviewerOverride`, keeping original AI evaluations immutable.
 
 ### 5. Post-Interview Report & Filtered Release (Module 10)
 1. `ai-service` produces an evidence-grounded structured report (referencing transcript segments and rubric criteria).

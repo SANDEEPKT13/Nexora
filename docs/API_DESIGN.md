@@ -1,6 +1,6 @@
 # NEXORA 2.0 — API & Real-Time Contract Design
 
-> **Status:** Modules 1–8 endpoints and Socket.io events are **implemented**. Module 9+ entries remain target contracts.
+> **Status:** Modules 1–9 endpoints and Socket.io events are **implemented**. Module 10+ entries remain target contracts.
 
 ## Architectural Gateway Rule
 
@@ -58,8 +58,10 @@ Success responses return JSON resource objects or `{ data, meta }`. Error respon
 | 8 | `POST /api/rooms/:roomId/transcript/chunks` | Room member + **Active consent** | Rate-limited multipart audio chunk ingestion for STT (deduped via `{roomId, speakerId, chunkId}`; returns `202` if discarded after revocation) |
 | 8 | `GET /api/rooms/:roomId/transcript` | Room member | Ordered `completed`/`failed` transcript segments with server-attributed speaker labels and timestamps |
 | 8 | `DELETE /api/rooms/:roomId/transcript` | Room member | Delete persisted transcript segments for the room; emits `transcript:deleted` |
-| 9 | `POST /api/rooms/:roomId/evaluations` | **Interviewer only** + **Active consent** | Trigger manual live answer evaluation (job-backed) |
-| 9 | `GET /api/rooms/:roomId/evaluations` | **Interviewer only** | List live evaluations & follow-up suggestions |
+| 9 | `POST /api/rooms/:roomId/evaluations` | **Interviewer only** + **Active consent** | Run LangGraph live answer evaluation & follow-ups (`contextHash` cache reuse, `409` on overlap, `202` if discarded on revocation) |
+| 9 | `GET /api/rooms/:roomId/evaluations` | **Interviewer only** | List persisted evaluation history (never exposed to candidates) |
+| 9 | `PATCH /api/rooms/:roomId/evaluations/:evaluationId/override` | **Interviewer only** | Save separate interviewer notes/status/score overrides without mutating original AI output |
+| 9 | `PATCH /api/rooms/:roomId/evaluations/:evaluationId/follow-ups/:followUpId` | **Interviewer only** | Mark a suggested follow-up as `pending` / `asked` / `skipped` / `saved` |
 | 10 | `POST /api/rooms/:roomId/report/generate` | **Interviewer only** | Create async job for structured post-interview report |
 | 10 | `GET /api/rooms/:roomId/report` | **Interviewer only** | Fetch full interviewer report |
 | 10 | `POST /api/rooms/:roomId/report/release` | **Interviewer only** | Approve & release filtered candidate feedback |
@@ -97,7 +99,7 @@ Every Socket.io handshake validates the JWT access token and resolves `RoomMembe
 | `room:<roomId>` | `consent:updated` | Server → Room | Authoritative dual-consent state changes, new `activeSessionId`, or stop on revoke/room end (Module 8) |
 | `room:<roomId>` | `transcript:segment` | Server → Room | Ordered `completed`/`failed` transcript segment updates (Module 8; silence omitted) |
 | `room:<roomId>` | `transcript:deleted` | Server → Room | Notifies participants when stored transcript segments are deleted (`deletedCount`) |
-| `room:<roomId>:interviewer` | `ai:evaluation-result` | Server → Interviewer | Planned live evaluation & follow-ups (Module 9) |
+| `room:<roomId>:interviewer` | `ai:evaluation-status` / `ai:evaluation-ready` | Server → Interviewer | Strictly interviewer-only evaluation processing status and completed results (Module 9) |
 | `room:<roomId>:interviewer` | `ai:job-status` | Server → Interviewer | Planned job progress/error updates (Modules 6–10) |
 
 ---
@@ -113,7 +115,7 @@ All `/v1/*` routes require internal service authentication (header/token verifie
 | 6 | `POST /v1/resumes/parse` | Authenticated (`X-Internal-Service-Token`) multipart PDF byte extraction via PyMuPDF (no paths/URLs, no LLM) |
 | 7 | `POST /v1/questions/generate` | Authenticated internal LangGraph workflow generating 10–15 Pydantic-validated questions (strong model tier) |
 | 8 | `POST /v1/stt/transcribe-chunk` | Authenticated internal chunked STT via `STTProvider` abstraction (`GroqWhisperProvider`); unconditional temp file cleanup |
-| 9 | `POST /v1/evaluations/answer` | Run LangGraph conditional evaluation & follow-up workflow (fast model tier) |
+| 9 | `POST /v1/evaluations/answer` | Authenticated internal LangGraph live answer evaluation & follow-up workflow (fast model tier, verbatim excerpt check) |
 | 10 | `POST /v1/reports/generate` | Generate evidence-grounded structured report (strong model tier) |
 
 ### Long-Running Job Contract

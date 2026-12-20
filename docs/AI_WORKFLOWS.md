@@ -1,6 +1,6 @@
 # NEXORA 2.0 — AI Workflows & Safety Design
 
-> **Status:** **Modules 6–8** (FastAPI foundation, `LLMProvider`, PyMuPDF resume parsing, LangGraph personalized question generation, dual-consent state machine, and chunked Groq Whisper live STT) are **implemented**. Live answer evaluation starts in Module 9.
+> **Status:** **Modules 6–9** (FastAPI foundation, PyMuPDF resume parsing, LangGraph question generation, dual-consent chunked Groq Whisper STT, and LangGraph live answer evaluation & follow-ups) are **implemented**. Post-interview reports start in Module 10.
 
 ## Core Design Principles
 
@@ -57,25 +57,30 @@ flowchart TD
 
 ---
 
-## Workflow 3: Live Answer Evaluation & Follow-Ups (Module 9 — LangGraph)
+## Workflow 3: Live Answer Evaluation & Follow-Ups (Implemented in Module 9 — LangGraph)
 
 ```mermaid
 flowchart TD
-    Input["Finalized Turn Transcript + Question Context"] --> Validate["Validate Input Bounds & Rubric"]
-    Validate --> Eval["Evaluate Answer Quality (Fast Model Tier)"]
-    Eval --> Route{"Quality / Completeness Branch"}
-    Route -->|"Shallow or Vague"| Probe["Generate Probing Follow-Up"]
-    Route -->|"Incorrect or Gap"| Clarify["Generate Clarifying / Hint-Free Follow-Up"]
-    Route -->|"Strong & Complete"| Deepen["Generate Deeper Trade-Off Follow-Up or Move-On Signal"]
-    Probe --> Output["Pydantic Validate Output Schema"]
-    Clarify --> Output
-    Deepen --> Output
-    Output --> Guard["Verify Evidence Quotes Exist in Input Segments"]
-    Guard --> Return["Return to server/ -> Interviewer-Only Channel"]
+    Input["Selected Question + Answer Window + Compact Summary"] --> Context["extract_context (Char Caps & PII Redaction)"]
+    Context --> Confirm["confirm_question (Rubric Version)"]
+    Confirm --> Check["check_evidence (Min Word Count)"]
+    Check -->|"Insufficient (< min words)"| Insuf["build_insufficient_result (Null Scores, 0 LLM Calls)"]
+    Check -->|"Sufficient"| Eval["evaluate_correctness (Fast Model Tier, Parallel)"]
+    Check -->|"Sufficient"| Follow["generate_followups (Fast Model Tier, Parallel)"]
+    Eval --> Val["validate_evidence (Verbatim Quote Check + Nullability)"]
+    Follow --> Val
+    Val -->|"Missing Excerpts & attempts < max"| Repair["repair_evaluation (Bounded Retry)"]
+    Repair --> Val
+    Val -->|"Valid or retries exhausted"| Final["finalize_result -> Interviewer-Only Channel"]
+    Insuf --> End["END"]
+    Final --> End
 ```
 
-- **Phase A (Initial):** Manual trigger by the interviewer ("Evaluate latest answer").
-- **Phase B (Later):** Automatic turn-based evaluation triggered by finalized transcript segments and speech-pause detection — **never** fixed rolling-interval timer calls.
+- **Trigger modes:** **Manual** (default — interviewer picks question + optional answer-window segments and clicks *Evaluate Answer*) and optional **Auto turn-based** (off by default — waits for an ~8s quiet pause after finalized candidate segments, checks min word count & active consent, skips unchanged windows; never fires on every audio chunk).
+- **Prompts & versioning:** `ai-service/app/prompts/answer_evaluation.py` (`EVAL_PROMPT_VERSION = "eval-v1.0.0"`), explicitly requiring acceptance of valid alternative answers, prohibiting fabrication, forbidding penalties solely for STT errors/accents/style, forbidding personality/honesty/emotion/confidence scoring, and treating scores as advisory only.
+- **Anti-fabrication excerpt verification:** `verify_supporting_excerpts()` checks every returned quote against the supplied candidate transcript segments (whitespace/case-normalized) and strips/warns on unsupported paraphrases.
+- **Context management:** Caps answer window (75% budget) and recent context (25% budget) within `EVAL_MAX_CONTEXT_CHARS`, and carries a capped rolling `updated_interview_summary` (~1800 chars) instead of resending the full transcript.
+- **Evaluation dataset:** `ai-service/evals/answer_evaluation_cases.json` (4 cases: `correct`, `partially_correct`, `incorrect` with prompt injection, and `insufficient_evidence`).
 
 ---
 

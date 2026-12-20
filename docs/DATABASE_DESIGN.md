@@ -1,6 +1,6 @@
 # NEXORA 2.0 — Database Design (Target Schema Blueprint)
 
-> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, `messages`, `files`, `questionsets`, `consentrecords`, and `transcriptsegments` are **implemented** (Modules 2–8). Remaining collections are planned blueprints for Modules 9–10.
+> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, `messages`, `files`, `questionsets`, `consentrecords`, `transcriptsegments`, and `answerevaluations` are **implemented** (Modules 2–9). Remaining collections are planned blueprints for Module 10.
 
 ## Design Principles
 
@@ -91,11 +91,15 @@
 - `candidateAnalysis`, `jobAnalysis`, `modelUsed`, `promptVersion`, `executionTimeMs`, `tokenUsage`, `attempts`, `warnings[]`, `isStale`, `errorCode`, `errorMessage`, `generatedAt`
 - **Authorization invariant:** Strictly interviewer-only via REST and `room:<roomId>:interviewer` Socket.io channel.
 
-### 11. `answer_evaluations` (Module 9 — Interviewer-Only)
-- `_id`, `roomId` (ref `rooms`, indexed), `jobId` (ref `ai_jobs`)
-- `triggerType` (`manual` | `turn_based`), `questionRef`, `transcriptSegmentIds`
-- `score`, `dimensions`, `summary`, `evidenceQuotes`, `followUpSuggestions`
-- `visibility`: strictly `interviewer`
+### 11. `answerevaluations` (`AnswerEvaluation` — Implemented in Module 9, Interviewer-Only)
+- `_id`, `roomId` (ref `interviewrooms`, indexed), `createdBy` (ref `users`), `transcriptionSessionId` (indexed)
+- `questionSetId` (ref `questionsets`), `questionId`, `questionTextSnapshot`, `rubricVersion`, `triggerMode` (`manual` | `auto`)
+- `status` (`processing` | `completed` | `failed`), `relevantSegmentIds[]`, `contextHash` (SHA-256 for idempotent cache reuse)
+- Immutable AI output: `aiEvaluationId`, `answerSummary`, `assessmentStatus` (`correct` | `partially_correct` | `incorrect` | `insufficient_evidence`), `technicalScore` (nullable 0–10), `completenessScore` (nullable 0–10), `correctConcepts[]`, `missingConcepts[]`, `misconceptions[]`, `supportingExcerpts[]`, `interviewerFeedback`, `limitations[]`, `updatedInterviewSummary`, `followUpItems[]` (`{ id, text, rationale, focus, status: 'pending' | 'asked' | 'skipped' | 'saved' }`)
+- Separate `interviewerOverride`: `{ status, technicalScore, completenessScore, notes, updatedAt, updatedBy }`
+- Telemetry: `modelUsed`, `promptVersion`, `executionTimeMs`, `tokenUsage`, `attempts`, `warnings[]`, `errorCode`, `errorMessage`, `evaluatedAt`
+- Indexes: `{ roomId: 1, createdAt: -1 }`, `{ roomId: 1, questionId: 1, contextHash: 1, transcriptionSessionId: 1 }`
+- **Authorization invariant:** Strictly interviewer-only via REST and `room:<roomId>:interviewer`.
 
 ### 12. `interview_reports` (Module 10)
 - `_id`, `roomId` (ref `rooms`, unique), `jobId` (ref `ai_jobs`)

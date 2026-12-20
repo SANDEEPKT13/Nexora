@@ -246,3 +246,37 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
   - `.git` is not initialized yet in this repository.
 - **Docs Updated:** `AI_WORKFLOWS.md`, `ARCHITECTURE.md`, `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
 - **Next Step:** Awaiting approval to plan and implement **Module 9: Live Answer Evaluation and Follow-Up Suggestions**.
+
+---
+
+## 2026-12-20 — Module 9: Real-Time AI Interview Copilot (Complete)
+
+- **Status:** Implemented (manual mode end-to-end as default + optional turn-based auto toggle) and verified across Python workflow/dataset tests, Node.js authorization/caching/revocation race tests, and frontend production build. Waiting for user approval before starting Module 10.
+- **Key Engineering, Fairness & Privacy Decisions:**
+  - **Manual mode default + optional turn-based auto mode:** Interviewer selects question and optional answer-window segments before clicking **Evaluate Answer**. Optional auto mode waits for an ~8s quiet pause after new finalized candidate segments, checks min word count (6), verifies active consent, and skips unchanged turns — never fires per audio chunk.
+  - **Controlled LangGraph workflow on fast model tier (`groq_model_fast`):** `extract_context` → `confirm_question` → `check_evidence` → short-circuits to `build_insufficient_result` (`null` scores, **0 LLM calls**) when evidence is too brief; otherwise runs `[evaluate_correctness, generate_followups]` in parallel → `validate_evidence` (strips fabricated quotes not found verbatim in supplied transcript segments) → conditional `repair_evaluation` (bounded retry) → `finalize_result`.
+  - **Immutable AI assessment + separate interviewer override:** Notes, status overrides, and score overrides persist strictly inside `interviewerOverride`, keeping original AI scores and excerpts intact.
+  - **Shared consent revocation cancellation:** Extended `transcriptionControl.js` with `tryAcquireEvalSlot()` so `abortRoomSessions(roomId)` immediately aborts **both** pending STT calls and pending evaluation calls. Post-call `verifyActiveConsentSession()` discards late results (0 DB writes, 0 broadcasts).
+  - **Idempotent caching & concurrency cap:** SHA-256 `contextHash` reuses completed evaluations for unchanged `{ questionId, rubricVersion, sessionId, segments }`. Per-room concurrency slot returns `409 EVALUATION_IN_PROGRESS` on overlap.
+- **AI Service (`ai-service/`):**
+  - Updated: `app/core/config.py`, `.env.example` (`EVAL_MAX_CONTEXT_CHARS`, `EVAL_MAX_RECENT_SEGMENTS`, `EVAL_MIN_ANSWER_WORDS`, `EVAL_MAX_ATTEMPTS`, `EVAL_TIMEOUT_SECONDS`), `app/main.py` (mounted `evaluations_router`).
+  - Created: `app/schemas/evaluations.py`, `app/prompts/answer_evaluation.py` (`eval-v1.0.0`), `app/workflows/answer_evaluation.py`, `app/api/routes/evaluations.py` (`POST /v1/evaluations/answer`), `evals/answer_evaluation_cases.json` (4 cases incl. prompt injection and insufficient evidence), `tests/test_evaluations.py`.
+- **Node.js Gateway (`server/`):**
+  - Updated: `src/config/env.js`, `.env.example` (`MAX_CONCURRENT_EVAL_PER_ROOM`, `EVAL_MAX_CONTEXT_SEGMENTS`, `EVAL_AUTO_SILENCE_MS`), `src/services/aiClient/index.js` (`evaluateAnswer` with `AbortSignal`), `src/modules/transcription/transcriptionControl.js` (`tryAcquireEvalSlot`), `src/app.js` (mounted evaluations router).
+  - Created: `src/models/answerEvaluation.model.js`, `src/modules/evaluations/{evaluations.service.js,evaluations.controller.js,evaluations.routes.js}`, `tests/evaluations.test.js`.
+  - Endpoints (strictly interviewer-only): `POST /api/rooms/:roomId/evaluations`, `GET /api/rooms/:roomId/evaluations`, `PATCH /api/rooms/:roomId/evaluations/:evaluationId/override`, `PATCH /api/rooms/:roomId/evaluations/:evaluationId/follow-ups/:followUpId`.
+  - Socket.io (`room:<roomId>:interviewer` only): `ai:evaluation-status`, `ai:evaluation-ready`.
+- **Frontend (`client/`):**
+  - Created: `src/api/evaluations.js`, `src/components/AnswerEvaluationSection.jsx`.
+  - Updated: `src/components/AiCopilotPanel.jsx` (embedded strictly inside interviewer branch; clarified candidate permission copy), `src/pages/InterviewRoomPage.jsx` (wired interviewer-only evaluation state & Socket.io listeners).
+- **Actual Test Results:**
+  - `ai-service/` pytest (`pytest -v`): **28 passed, 7 warnings in 3.10s** (7 new Module 9 tests covering insufficient-evidence short-circuit with 0 LLM calls, parallel workflow + verbatim quote grounding dropping hallucinations + token tracking, bounded repair retry, prompt-injection closing-tag escape, cross-segment quote matching, internal auth `401` + missing key graceful failure, and eval dataset validation).
+  - `server/` test suite (`npm test`): **40/40 passed, 0 failed, 0 warnings** (10 suites, 12.3s; 2 new Module 9 suites verifying dual consent gate, interviewer-only REST + Socket.io isolation, `contextHash` cache reuse, immutable original AI fields vs. `interviewerOverride`, follow-up status toggles, overlapping `409`, and mid-flight revocation discarding late result with 0 DB writes).
+  - `client/` production build (`npm run build`): **exit code 0**, built in **3.11s** (`dist/index.html` `0.48 kB`, CSS `41.32 kB`, JS `422.65 kB`).
+  - Live Groq latency measurements: not recorded in this session because `GROQ_API_KEY` is intentionally unset in local `.env` placeholder config; automated tests verify mocked orchestration deterministically.
+- **Known Limitations:**
+  - Live evaluation requires a valid `GROQ_API_KEY` in `ai-service/.env` and active dual consent + generated questions.
+  - Because STT uses ~5s chunking, automatic turn-based mode relies on a quiet pause timer (~8s) after the latest finalized candidate segment rather than true acoustic VAD end-of-turn detection.
+  - Final post-interview reports and candidate feedback release remain deferred to Module 10.
+- **Docs Updated:** `AI_WORKFLOWS.md`, `ARCHITECTURE.md`, `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
+- **Next Step:** Awaiting approval to plan and implement **Module 10: Post-Interview Reports and Transcript Export**.
