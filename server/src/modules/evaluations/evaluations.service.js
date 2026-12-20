@@ -401,11 +401,14 @@ export async function evaluateCandidateAnswer({
   };
 }
 
-export async function listRoomEvaluations(roomId, user) {
+export async function listRoomEvaluations(roomId, user, { limit = 50, skip = 0 } = {}) {
   await requireInterviewer(roomId, user._id);
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+  const safeSkip = Math.max(0, Number(skip) || 0);
   const docs = await AnswerEvaluation.find({ roomId })
     .sort({ createdAt: -1 })
-    .limit(50)
+    .skip(safeSkip)
+    .limit(safeLimit)
     .lean();
   return docs.map(serializeEvaluation);
 }

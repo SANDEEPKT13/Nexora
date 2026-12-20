@@ -105,6 +105,8 @@ const transcriptSegmentSchema = new mongoose.Schema(
 
 transcriptSegmentSchema.index({ roomId: 1, speakerId: 1, chunkId: 1 }, { unique: true });
 transcriptSegmentSchema.index({ roomId: 1, startMs: 1, sequence: 1, _id: 1 });
+// Covering index matching listTranscriptSegments filter + chronological sort.
+transcriptSegmentSchema.index({ roomId: 1, status: 1, startMs: 1, sequence: 1, _id: 1 });
 
 export const TranscriptSegment =
   mongoose.models.TranscriptSegment ||

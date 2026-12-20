@@ -28,8 +28,17 @@ export function createRoomsController(config) {
 
     async list(req, res, next) {
       try {
-        const rooms = await listUserRooms(req.user);
-        return res.status(200).json({ rooms });
+        const page = req.query.page ? Number(req.query.page) : 1;
+        const limit = req.query.limit ? Number(req.query.limit) : 50;
+        const rooms = await listUserRooms(req.user, { page, limit });
+        return res.status(200).json({
+          rooms,
+          pagination: {
+            page: Math.max(1, page || 1),
+            limit: Math.max(1, Math.min(100, limit || 50)),
+            returned: rooms.length,
+          },
+        });
       } catch (err) {
         return next(err);
       }

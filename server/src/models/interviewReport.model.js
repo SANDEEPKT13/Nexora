@@ -87,6 +87,8 @@ const interviewReportSchema = new mongoose.Schema(
 );
 
 interviewReportSchema.index({ roomId: 1, version: 1 }, { unique: true });
+// Supports dashboard reportStatus lookups and candidate latest published query.
+interviewReportSchema.index({ roomId: 1, status: 1, version: -1 });
 
 export const InterviewReport =
   mongoose.models.InterviewReport ||

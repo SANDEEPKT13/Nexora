@@ -278,13 +278,16 @@ export async function ingestAudioChunk({
   };
 }
 
-export async function listTranscriptSegments(roomId, user) {
+export async function listTranscriptSegments(roomId, user, { limit = 200, skip = 0 } = {}) {
   assertValidObjectId(roomId);
-  const room = await InterviewRoom.findById(roomId).lean();
+  const room = await InterviewRoom.findById(roomId).select('_id').lean();
   if (!room) {
     throw new AppError(404, 'ROOM_NOT_FOUND', 'Interview room not found');
   }
   await requireRoomMembership(roomId, user._id);
+
+  const safeLimit = Math.max(1, Math.min(500, Number(limit) || 200));
+  const safeSkip = Math.max(0, Number(skip) || 0);
 
   // Return spoken segments and failures in chronological order (omit silence noise).
   const docs = await TranscriptSegment.find({
@@ -292,6 +295,8 @@ export async function listTranscriptSegments(roomId, user) {
     status: { $in: ['completed', 'failed'] },
   })
     .sort({ startMs: 1, sequence: 1, _id: 1 })
+    .skip(safeSkip)
+    .limit(safeLimit)
     .lean();
 
   return docs.map(serializeTranscriptSegment);

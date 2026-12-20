@@ -114,8 +114,16 @@ export function createTranscriptionController(config, aiClient) {
 
     async listTranscript(req, res, next) {
       try {
-        const segments = await listTranscriptSegments(req.params.roomId, req.user);
-        return res.status(200).json({ segments });
+        const limit = req.query.limit ? Number(req.query.limit) : 200;
+        const skip = req.query.skip ? Number(req.query.skip) : 0;
+        const segments = await listTranscriptSegments(req.params.roomId, req.user, {
+          limit,
+          skip,
+        });
+        return res.status(200).json({
+          segments,
+          pagination: { limit: Math.max(1, Math.min(500, limit || 200)), skip: Math.max(0, skip || 0), returned: segments.length },
+        });
       } catch (err) {
         return next(err);
       }

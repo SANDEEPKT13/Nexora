@@ -13,6 +13,7 @@ import { createReportsRouter } from './modules/reports/reports.routes.js';
 import { createStorageService } from './services/storage/index.js';
 import { createAiClient } from './services/aiClient/index.js';
 import { createErrorHandler, notFoundHandler } from './middleware/errorHandler.js';
+import { requestContextMiddleware } from './middleware/requestContext.js';
 
 /**
  * Builds and returns the configured Express application without binding a port.
@@ -26,6 +27,8 @@ export function createApp(config, { storage, aiClient } = {}) {
 
   // Baseline HTTP security headers (X-Content-Type-Options, frameguard, etc.).
   app.use(helmet());
+  // Module 11B: correlation IDs, metadata-only JSON access logs, HTTP metrics.
+  app.use(requestContextMiddleware);
 
   // Enforce explicit CORS allowlist so browsers can send credentials later (Module 2).
   app.use(
@@ -49,7 +52,13 @@ export function createApp(config, { storage, aiClient } = {}) {
   // Parse HttpOnly refresh cookies for auth endpoints.
   app.use(cookieParser());
 
-  app.use('/api/health', createHealthRouter({ nodeEnv: config.NODE_ENV }));
+  app.use(
+    '/api/health',
+    createHealthRouter({
+      nodeEnv: config.NODE_ENV,
+      internalServiceSecret: config.INTERNAL_SERVICE_SECRET || '',
+    })
+  );
   app.use('/api/auth', createAuthRouter(config));
   app.use('/api/rooms', createRoomsRouter(config));
   app.use('/api/rooms', createFilesRouter(config, storageService, aiServiceClient));

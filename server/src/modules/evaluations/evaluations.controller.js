@@ -60,8 +60,16 @@ export function createEvaluationsController(config, aiClient) {
 
     async list(req, res, next) {
       try {
-        const evaluations = await listRoomEvaluations(req.params.roomId, req.user);
-        return res.status(200).json({ evaluations });
+        const limit = req.query.limit ? Number(req.query.limit) : 50;
+        const skip = req.query.skip ? Number(req.query.skip) : 0;
+        const evaluations = await listRoomEvaluations(req.params.roomId, req.user, {
+          limit,
+          skip,
+        });
+        return res.status(200).json({
+          evaluations,
+          pagination: { limit: Math.max(1, Math.min(100, limit || 50)), skip: Math.max(0, skip || 0), returned: evaluations.length },
+        });
       } catch (err) {
         return next(err);
       }

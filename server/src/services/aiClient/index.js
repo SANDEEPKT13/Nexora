@@ -1,4 +1,6 @@
 import { AppError } from '../../utils/AppError.js';
+import { getRequestId } from '../../utils/logger.js';
+import { recordAiMetric, recordSttMetric } from '../../utils/metrics.js';
 
 const RETRYABLE_HTTP_STATUSES = new Set([502, 503, 504]);
 
@@ -44,9 +46,11 @@ export function createAiClient(config) {
 
       try {
         const options = buildFetchOptions();
+        const requestId = getRequestId();
         const headers = {
           ...(options.headers || {}),
           ...(internalSecret ? { 'X-Internal-Service-Token': internalSecret } : {}),
+          ...(requestId ? { 'X-Request-Id': requestId } : {}),
         };
 
         const response = await fetch(`${baseUrl}${path}`, {
@@ -162,15 +166,33 @@ export function createAiClient(config) {
      * Uses a longer timeout because the graph runs parallel LLM stages + validation.
      */
     async generateQuestions(payload) {
-      return requestWithRetry(
-        '/v1/questions/generate',
-        () => ({
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }),
-        Math.max(timeoutMs, 60000)
-      );
+      const started = process.hrtime.bigint();
+      try {
+        const res = await requestWithRetry(
+          '/v1/questions/generate',
+          () => ({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }),
+          Math.max(timeoutMs, 60000)
+        );
+        recordAiMetric({
+          workflow: 'question_generation',
+          model: res?.model_used,
+          failed: res?.status !== 'completed',
+          durationMs: Number(process.hrtime.bigint() - started) / 1e6,
+          totalTokens: res?.token_usage?.total_tokens || 0,
+        });
+        return res;
+      } catch (err) {
+        recordAiMetric({
+          workflow: 'question_generation',
+          failed: true,
+          durationMs: Number(process.hrtime.bigint() - started) / 1e6,
+        });
+        throw err;
+      }
     },
 
     /**
@@ -178,22 +200,36 @@ export function createAiClient(config) {
      * Supports external AbortSignal so consent revocation cancels in-flight requests.
      */
     async transcribeAudioChunk({ buffer, filename, mimeType, roomId, chunkId, signal }) {
-      return requestWithRetry(
-        '/v1/stt/transcribe-chunk',
-        () => {
-          const form = new FormData();
-          const blob = new Blob([buffer], { type: mimeType || 'audio/webm' });
-          form.append('file', blob, filename || 'chunk.webm');
-          if (roomId) form.append('room_id', String(roomId));
-          if (chunkId) form.append('chunk_id', String(chunkId));
-          return {
-            method: 'POST',
-            body: form,
-          };
-        },
-        Math.max(timeoutMs, 30000),
-        signal || null
-      );
+      const started = process.hrtime.bigint();
+      try {
+        const res = await requestWithRetry(
+          '/v1/stt/transcribe-chunk',
+          () => {
+            const form = new FormData();
+            const blob = new Blob([buffer], { type: mimeType || 'audio/webm' });
+            form.append('file', blob, filename || 'chunk.webm');
+            if (roomId) form.append('room_id', String(roomId));
+            if (chunkId) form.append('chunk_id', String(chunkId));
+            return {
+              method: 'POST',
+              body: form,
+            };
+          },
+          Math.max(timeoutMs, 30000),
+          signal || null
+        );
+        recordSttMetric({
+          failed: res?.status === 'failed',
+          durationMs: Number(process.hrtime.bigint() - started) / 1e6,
+        });
+        return res;
+      } catch (err) {
+        recordSttMetric({
+          failed: true,
+          durationMs: Number(process.hrtime.bigint() - started) / 1e6,
+        });
+        throw err;
+      }
     },
 
     /**
@@ -201,16 +237,34 @@ export function createAiClient(config) {
      * Supports external AbortSignal so consent revocation cancels in-flight evaluations.
      */
     async evaluateAnswer(payload, { signal } = {}) {
-      return requestWithRetry(
-        '/v1/evaluations/answer',
-        () => ({
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }),
-        Math.max(timeoutMs, 30000),
-        signal || null
-      );
+      const started = process.hrtime.bigint();
+      try {
+        const res = await requestWithRetry(
+          '/v1/evaluations/answer',
+          () => ({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }),
+          Math.max(timeoutMs, 30000),
+          signal || null
+        );
+        recordAiMetric({
+          workflow: 'answer_evaluation',
+          model: res?.model_used,
+          failed: res?.status !== 'completed',
+          durationMs: Number(process.hrtime.bigint() - started) / 1e6,
+          totalTokens: res?.token_usage?.total_tokens || 0,
+        });
+        return res;
+      } catch (err) {
+        recordAiMetric({
+          workflow: 'answer_evaluation',
+          failed: true,
+          durationMs: Number(process.hrtime.bigint() - started) / 1e6,
+        });
+        throw err;
+      }
     },
 
     /**
@@ -218,15 +272,33 @@ export function createAiClient(config) {
      * Uses a longer timeout because multiple analysis stages run before summarization.
      */
     async generateReport(payload) {
-      return requestWithRetry(
-        '/v1/reports/generate',
-        () => ({
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(payload),
-        }),
-        Math.max(timeoutMs, 60000)
-      );
+      const started = process.hrtime.bigint();
+      try {
+        const res = await requestWithRetry(
+          '/v1/reports/generate',
+          () => ({
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(payload),
+          }),
+          Math.max(timeoutMs, 60000)
+        );
+        recordAiMetric({
+          workflow: 'report_generation',
+          model: res?.model_used,
+          failed: res?.status !== 'completed',
+          durationMs: Number(process.hrtime.bigint() - started) / 1e6,
+          totalTokens: res?.token_usage?.total_tokens || 0,
+        });
+        return res;
+      } catch (err) {
+        recordAiMetric({
+          workflow: 'report_generation',
+          failed: true,
+          durationMs: Number(process.hrtime.bigint() - started) / 1e6,
+        });
+        throw err;
+      }
     },
   };
 }

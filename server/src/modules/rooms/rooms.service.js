@@ -243,9 +243,15 @@ export async function joinRoomByInviteCode(inviteCode, user) {
   };
 }
 
-export async function listUserRooms(user) {
+export async function listUserRooms(user, { page = 1, limit = 50 } = {}) {
+  const safeLimit = Math.max(1, Math.min(100, Number(limit) || 50));
+  const safePage = Math.max(1, Number(page) || 1);
+  const skip = (safePage - 1) * safeLimit;
+
   const myMemberships = await RoomMembership.find({ userId: user._id })
     .sort({ createdAt: -1 })
+    .skip(skip)
+    .limit(safeLimit)
     .lean();
 
   if (myMemberships.length === 0) return [];
