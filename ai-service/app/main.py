@@ -15,6 +15,7 @@ from app.api.routes.health import router as health_router
 from app.api.routes.resumes import router as resumes_router
 from app.api.routes.questions import router as questions_router
 from app.api.routes.transcription import router as transcription_router
+from app.api.routes.evaluations import router as evaluations_router
 from app.core.config import Settings, get_settings
 from app.core.logging import configure_logging
 
@@ -86,6 +87,7 @@ def create_app(settings: Settings = None) -> FastAPI:
     app.include_router(resumes_router)
     app.include_router(questions_router)
     app.include_router(transcription_router)
+    app.include_router(evaluations_router)
     app.dependency_overrides[get_settings] = lambda: active_settings
     return app
 

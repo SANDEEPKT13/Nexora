@@ -49,6 +49,13 @@ class Settings(BaseSettings):
     stt_max_retries: int = Field(default=1, ge=0, le=3)
     max_audio_chunk_size_mb: int = Field(default=5, ge=1, le=15)
 
+    # Live answer evaluation (Module 9 — fast model tier, bounded context & retries).
+    eval_max_context_chars: int = Field(default=12000, ge=1000, le=40000)
+    eval_max_recent_segments: int = Field(default=24, ge=4, le=80)
+    eval_min_answer_words: int = Field(default=6, ge=2, le=50)
+    eval_max_attempts: int = Field(default=2, ge=1, le=3)
+    eval_timeout_seconds: float = Field(default=20.0, gt=0.0, le=60.0)
+
     @field_validator("internal_service_secret")
     @classmethod
     def validate_internal_secret(cls, value: str, info) -> str:
