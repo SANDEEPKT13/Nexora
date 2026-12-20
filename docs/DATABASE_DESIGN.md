@@ -1,6 +1,6 @@
 # NEXORA 2.0 — Database Design (Target Schema Blueprint)
 
-> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, `messages`, `files`, `questionsets`, `consentrecords`, `transcriptsegments`, and `answerevaluations` are **implemented** (Modules 2–9). Remaining collections are planned blueprints for Module 10.
+> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, `messages`, `files`, `questionsets`, `consentrecords`, `transcriptsegments`, `answerevaluations`, and `interviewreports` are **implemented** (Modules 2–10).
 
 ## Design Principles
 
@@ -101,11 +101,13 @@
 - Indexes: `{ roomId: 1, createdAt: -1 }`, `{ roomId: 1, questionId: 1, contextHash: 1, transcriptionSessionId: 1 }`
 - **Authorization invariant:** Strictly interviewer-only via REST and `room:<roomId>:interviewer`.
 
-### 12. `interview_reports` (Module 10)
-- `_id`, `roomId` (ref `rooms`, unique), `jobId` (ref `ai_jobs`)
-- `interviewerReport`: full structured assessment (strengths, weaknesses, rubric scores, evidence segment IDs, recommendations, internal notes)
-- `candidateFeedback`: explicit filtered snapshot/projection (released only when `releasedToCandidate === true`)
-- `releasedToCandidate` (boolean), `releasedAt`, `releasedBy` (ref `users`)
+### 12. `interviewreports` (`InterviewReport` — Implemented in Module 10)
+- `_id`, `roomId` (ref `interviewrooms`, indexed), `version` (unique compound `{ roomId, version }`), `createdBy` (ref `users`)
+- `status` (`pending` | `generating` | `draft` | `approved` | `published` | `failed`)
+- `aiReportId`, `aiReport` (immutable original AI JSON output)
+- `interviewerEdits`: `{ executiveSummary, strengths[], areasForImprovement[], learningRecommendations[], interviewerNotes, updatedAt, updatedBy }`
+- `candidateView`: explicit filtered snapshot materialized strictly on `publish` (omits private notes, hidden rubrics, raw overrides, misconceptions, and internal telemetry)
+- `approvedAt`, `approvedBy`, `publishedAt`, `publishedBy`, `modelUsed`, `promptVersion`, `executionTimeMs`, `tokenUsage`, `errorCode`, `errorMessage`, `generatedAt`
 
 ## Retention & Deletion Strategy (Target)
 

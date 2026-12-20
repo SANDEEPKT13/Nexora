@@ -280,3 +280,37 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
   - Final post-interview reports and candidate feedback release remain deferred to Module 10.
 - **Docs Updated:** `AI_WORKFLOWS.md`, `ARCHITECTURE.md`, `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
 - **Next Step:** Awaiting approval to plan and implement **Module 10: Post-Interview Reports and Transcript Export**.
+
+---
+
+## 2026-12-20 — Module 10: AI Interview Performance Reports (Complete)
+
+- **Status:** Implemented and verified across Python deterministic scoring & LangGraph workflow tests, Node.js authorization/publication/PDF/export tests, and frontend production build. Waiting for user approval before starting Module 11.
+- **Key Engineering, Fairness & Privacy Decisions:**
+  - **Deterministic Python scoring (`app/services/report_scoring.py`):** Difficulty-weighted averages (`easy=1.0`, `medium=1.25`, `hard=1.5`). Skipped, unanswered, and `insufficient_evidence` questions are strictly excluded from denominators (never penalized as `0`). Explicit interviewer overrides take precedence over AI scores (`override_applied=True`). `problem_solving_score` aggregates evaluated `problem-solving` questions (returns `null` when none exist).
+  - **Independent report model routing:** Added `GROQ_MODEL_REPORT` (defaults to `GROQ_MODEL_STRONG` when unset) in `LLMProvider.resolve_model_name("report")`.
+  - **Controlled LangGraph workflow:** `collect_and_validate` → `analyze_coverage` → short-circuits to `build_insufficient_report` (`null` scores, **0 LLM calls**) if no candidate speech/evaluations exist; otherwise runs `[analyze_technical, analyze_problem_solving, identify_strengths_gaps, generate_recommendations]` in parallel → `aggregate_scores` → `generate_executive_summary` → `validate_report` (verbatim transcript quote check) → bounded `repair_technical` retry → `finalize_report`.
+  - **Explicit approval → publish gate & immutable AI record:** `InterviewReport` keeps `aiReport` unmodified forever, saves edits/private notes in `interviewerEdits`, resets `approved` to `draft` upon edit, blocks publishing until approved (`409 APPROVAL_REQUIRED`), and materializes a strictly filtered `candidateView` snapshot on publish (stripping private interviewer notes, hidden rubrics, raw overrides, misconceptions, and telemetry).
+  - **Consent check after room completion:** Checks `consent.interviewer.status === 'granted' && consent.candidate.status === 'granted'` so interviews where both granted consent remain eligible for post-completion reports (even after `stopConsentSessionOnRoomEnd()` stops live capture), while pre-completion denials or revocations are rejected with `403 CONSENT_REQUIRED`.
+  - **Safe multi-page PDF & transcript exports:** Added pure-JS `pdfkit` (`0 vulnerabilities`) generating multi-page PDFs with automatic page breaks, skill bars, and zero HTML execution. Candidate PDFs strictly read `candidateView`. TXT/JSON transcript exports include `attachment`, `nosniff`, and `no-store` headers and never include private notes.
+- **AI Service (`ai-service/`):**
+  - Updated: `app/core/config.py`, `.env.example` (`GROQ_MODEL_REPORT`, `REPORT_MAX_CONTEXT_CHARS`, `REPORT_MAX_ATTEMPTS`, `REPORT_TIMEOUT_SECONDS`), `app/providers/llm/provider.py` (`report` tier), `app/main.py` (mounted `reports_router`).
+  - Created: `app/schemas/reports.py`, `app/services/report_scoring.py`, `app/prompts/report_generation.py` (`report-v1.0.0`), `app/workflows/report_generation.py`, `app/api/routes/reports.py` (`POST /v1/reports/generate`), `tests/test_reports.py`.
+- **Node.js Gateway (`server/`):**
+  - Added dependency: `pdfkit` (`0 vulnerabilities`).
+  - Updated: `src/services/aiClient/index.js` (`generateReport`), `src/app.js` (mounted reports router), `src/modules/rooms/rooms.service.js` (added role-filtered `reportStatus` to `listUserRooms`).
+  - Created: `src/models/interviewReport.model.js`, `src/modules/reports/{reportExport.js,reports.service.js,reports.controller.js,reports.routes.js}`, `tests/reports.test.js`.
+  - Endpoints: `POST /api/rooms/:roomId/reports/generate`, `GET /api/rooms/:roomId/reports`, `PATCH /api/rooms/:roomId/reports/:reportId`, `POST /api/rooms/:roomId/reports/:reportId/approve`, `POST /api/rooms/:roomId/reports/:reportId/publish`, `GET /api/rooms/:roomId/reports/:reportId/export/pdf`, `GET /api/rooms/:roomId/reports/export/transcript?format=txt|json`.
+  - Socket.io: `ai:report-ready` (`room:<roomId>:interviewer`), `report:published` (`room:<roomId>`, metadata only).
+- **Frontend (`client/`):**
+  - Created: `src/api/reports.js`, `src/pages/InterviewReportPage.jsx` (`/rooms/:roomId/report`).
+  - Updated: `src/App.jsx` (route), `src/pages/DashboardPage.jsx` (`reportStatus` badge + Report/Feedback links), `src/pages/InterviewRoomPage.jsx` (completed-room header Report/Feedback button).
+- **Actual Test Results:**
+  - `ai-service/` pytest (`pytest -v`): **32 passed, 7 warnings in 3.65s** (4 new Module 10 suites verifying deterministic weighted math/overrides/skipped exclusion, insufficient-evidence short-circuit with 0 LLM calls, parallel workflow + verbatim quote stripping + prompt-injection escaping, internal auth `401`).
+  - `server/` test suite (`npm test`): **42/42 passed, 0 failed, 0 warnings** (11 suites, 18.3s; 2 new Module 10 suites verifying completion/consent gates, candidate `403` on draft & generation, immutable `aiReport` vs `interviewerEdits`, `APPROVAL_REQUIRED`, filtered `candidateView` with zero private notes/misconceptions, dashboard `reportStatus` isolation, valid `%PDF-` multi-page downloads, TXT/JSON transcript export auth, and concurrent `409 REPORT_GENERATING`).
+  - `client/` production build (`npm run build`): **exit code 0**, built in **4.31s** (`dist/index.html` `0.48 kB`, CSS `42.50 kB`, JS `442.81 kB`).
+- **Known Limitations:**
+  - Live report generation requires a valid `GROQ_API_KEY` in `ai-service/.env` (automated tests verify mocked LLM orchestration deterministically).
+  - PDF rendering uses Helvetica built-in PDFKit fonts (non-Latin Unicode scripts would require bundling custom TTF fonts in Module 11 if needed).
+- **Docs Updated:** `AI_WORKFLOWS.md`, `ARCHITECTURE.md`, `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
+- **Next Step:** Awaiting approval to plan and implement **Module 11: LLM Evals, Security Hardening, Observability, Background Jobs, Testing, and Deployment**.

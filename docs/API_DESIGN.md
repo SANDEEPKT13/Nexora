@@ -1,6 +1,6 @@
 # NEXORA 2.0 — API & Real-Time Contract Design
 
-> **Status:** Modules 1–9 endpoints and Socket.io events are **implemented**. Module 10+ entries remain target contracts.
+> **Status:** Modules 1–10 REST, Socket.io, and internal FastAPI contracts are **implemented**. Module 11 hardening/observability remains next.
 
 ## Architectural Gateway Rule
 
@@ -62,12 +62,13 @@ Success responses return JSON resource objects or `{ data, meta }`. Error respon
 | 9 | `GET /api/rooms/:roomId/evaluations` | **Interviewer only** | List persisted evaluation history (never exposed to candidates) |
 | 9 | `PATCH /api/rooms/:roomId/evaluations/:evaluationId/override` | **Interviewer only** | Save separate interviewer notes/status/score overrides without mutating original AI output |
 | 9 | `PATCH /api/rooms/:roomId/evaluations/:evaluationId/follow-ups/:followUpId` | **Interviewer only** | Mark a suggested follow-up as `pending` / `asked` / `skipped` / `saved` |
-| 10 | `POST /api/rooms/:roomId/report/generate` | **Interviewer only** | Create async job for structured post-interview report |
-| 10 | `GET /api/rooms/:roomId/report` | **Interviewer only** | Fetch full interviewer report |
-| 10 | `POST /api/rooms/:roomId/report/release` | **Interviewer only** | Approve & release filtered candidate feedback |
-| 10 | `GET /api/rooms/:roomId/feedback` | Candidate (after release) / Interviewer | Fetch filtered candidate feedback only if released |
-| 10 | `GET /api/rooms/:roomId/export` | Authorized role | Export transcript (role/policy-filtered) |
-| 10 | `DELETE /api/rooms/:roomId/data` | Authorized owner / policy | Delete room resumes, transcripts, and derived AI artifacts |
+| 10 | `POST /api/rooms/:roomId/reports/generate` | **Interviewer only** + completed + consent | Generate versioned draft report via internal LangGraph workflow (blocks concurrent duplicates with `409`) |
+| 10 | `GET /api/rooms/:roomId/reports` | Room member (role-scoped) | Interviewer gets full version history; candidate gets **only latest `published` `candidateView`** |
+| 10 | `PATCH /api/rooms/:roomId/reports/:reportId` | **Interviewer only** | Save separate `interviewerEdits` & private notes (preserves immutable `aiReport`; approved resets to `draft`) |
+| 10 | `POST /api/rooms/:roomId/reports/:reportId/approve` | **Interviewer only** | Explicitly approve a `draft` report |
+| 10 | `POST /api/rooms/:roomId/reports/:reportId/publish` | **Interviewer only** | Publish an `approved` report; materializes filtered `candidateView` and emits `report:published` |
+| 10 | `GET /api/rooms/:roomId/reports/:reportId/export/pdf` | Room member (role-filtered) | Stream multi-page PDFKit report (candidate blocked on unpublished reports; omits private notes/rubrics) |
+| 10 | `GET /api/rooms/:roomId/reports/export/transcript?format=txt\|json` | Room member | Download authorized transcript export (TXT or JSON; never includes private notes) |
 | 6–10 | `GET /api/jobs/:jobId` | Job requester / Authorized room role | Poll async AI job status (`queued` \| `processing` \| `completed` \| `failed`) |
 
 ---
@@ -100,7 +101,9 @@ Every Socket.io handshake validates the JWT access token and resolves `RoomMembe
 | `room:<roomId>` | `transcript:segment` | Server → Room | Ordered `completed`/`failed` transcript segment updates (Module 8; silence omitted) |
 | `room:<roomId>` | `transcript:deleted` | Server → Room | Notifies participants when stored transcript segments are deleted (`deletedCount`) |
 | `room:<roomId>:interviewer` | `ai:evaluation-status` / `ai:evaluation-ready` | Server → Interviewer | Strictly interviewer-only evaluation processing status and completed results (Module 9) |
-| `room:<roomId>:interviewer` | `ai:job-status` | Server → Interviewer | Planned job progress/error updates (Modules 6–10) |
+| `room:<roomId>:interviewer` | `ai:report-ready` | Server → Interviewer | Delivers generated draft/failed performance report to interviewer only (Module 10) |
+| `room:<roomId>` | `report:published` | Server → Room | Publication metadata only (`reportId`, `version`, `publishedAt`) — zero private data |
+| `room:<roomId>:interviewer` | `ai:job-status` | Server → Interviewer | Planned job progress/error updates (Module 11) |
 
 ---
 
@@ -116,7 +119,7 @@ All `/v1/*` routes require internal service authentication (header/token verifie
 | 7 | `POST /v1/questions/generate` | Authenticated internal LangGraph workflow generating 10–15 Pydantic-validated questions (strong model tier) |
 | 8 | `POST /v1/stt/transcribe-chunk` | Authenticated internal chunked STT via `STTProvider` abstraction (`GroqWhisperProvider`); unconditional temp file cleanup |
 | 9 | `POST /v1/evaluations/answer` | Authenticated internal LangGraph live answer evaluation & follow-up workflow (fast model tier, verbatim excerpt check) |
-| 10 | `POST /v1/reports/generate` | Generate evidence-grounded structured report (strong model tier) |
+| 10 | `POST /v1/reports/generate` | Authenticated internal LangGraph report workflow with deterministic Python scoring (`GROQ_MODEL_REPORT` or `GROQ_MODEL_STRONG`) |
 
 ### Long-Running Job Contract
 - `server/` creates an `AIJob` record with `jobId` and `status: "queued"`, then calls `ai-service/` asynchronously.

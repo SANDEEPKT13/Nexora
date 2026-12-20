@@ -2,7 +2,7 @@
 
 AI-powered 1:1 human-to-human interview and collaboration platform with consent-gated, real-time AI assistance.
 
-> **Current Status:** **Module 9 (Real-Time AI Interview Copilot)** implemented — awaiting review/approval before starting Module 10 (Post-Interview Reports & Transcript Export).
+> **Current Status:** **Module 10 (AI Interview Performance Reports)** implemented — awaiting review/approval before starting Module 11 (LLM Evals, Security, Observability, Jobs & Deployment).
 
 ## Repository Structure
 

@@ -86,9 +86,12 @@ flowchart LR
 4. FastAPI runs the controlled LangGraph workflow on the **fast model tier** (`groq_model_fast`), skips LLM scoring for insufficient evidence (`null` scores), verifies supporting excerpts verbatim against input segments, and logs metadata only.
 5. `server/` rechecks live consent and matching `activeSessionId` **after** FastAPI returns, discarding late results (0 DB writes, 0 broadcasts). Interviewer overrides and notes are saved in `interviewerOverride`, keeping original AI evaluations immutable.
 
-### 5. Post-Interview Report & Filtered Release (Module 10)
-1. `ai-service` produces an evidence-grounded structured report (referencing transcript segments and rubric criteria).
-2. The interviewer reviews, optionally edits/approves, and releases a filtered feedback view to the candidate.
+### 7. Post-Interview Report, Approval Gate & Filtered Release (Implemented in Module 10)
+1. Only the **interviewer** can generate a report, and strictly **after** `room.status === 'completed'` and valid dual consent is verified (no pre-completion revocation).
+2. `ai-service` (`POST /v1/reports/generate`) executes a parallel LangGraph synthesis workflow using `GROQ_MODEL_REPORT` (fallback: `GROQ_MODEL_STRONG`), while **deterministic Python** (`report_scoring.py`) computes all aggregate scores and coverage statistics.
+3. Reports follow the explicit lifecycle: `generating` → `draft` → `approved` → `published` (or `failed`). Original AI payloads persist immutably inside `aiReport`, separate from `interviewerEdits`. Editing an already-approved report reverts it to `draft`.
+4. Publishing requires explicit prior approval (`APPROVAL_REQUIRED` otherwise) and materializes a strictly filtered `candidateView` snapshot omitting private interviewer notes, hidden rubrics, raw overrides, misconceptions, and internal telemetry.
+5. Multi-page PDFs (pure-JS PDFKit, zero arbitrary HTML execution) and TXT/JSON transcript exports enforce membership and role-filtered projections (`attachment`, `nosniff`, `no-store`).
 
 ---
 

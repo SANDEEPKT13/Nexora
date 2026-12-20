@@ -1,6 +1,6 @@
 # NEXORA 2.0 — AI Workflows & Safety Design
 
-> **Status:** **Modules 6–9** (FastAPI foundation, PyMuPDF resume parsing, LangGraph question generation, dual-consent chunked Groq Whisper STT, and LangGraph live answer evaluation & follow-ups) are **implemented**. Post-interview reports start in Module 10.
+> **Status:** **Modules 6–10** (FastAPI foundation, PyMuPDF resume parsing, LangGraph question generation, dual-consent chunked Groq Whisper STT, live answer evaluation & follow-ups, and deterministically scored post-interview reports) are **implemented**. Module 11 hardening/evals/observability remains next.
 
 ## Core Design Principles
 
@@ -84,16 +84,33 @@ flowchart TD
 
 ---
 
-## Workflow 4: Post-Interview Report Generation (Module 10)
+## Workflow 4: Post-Interview Report Generation (Implemented in Module 10 — LangGraph)
 
-1. Triggered after the interview ends using finalized transcript segments, rubrics, and job context.
-2. Uses the **strong model tier** to generate:
-   - Overall summary & rubric scores
-   - Strengths (each referencing transcript segment evidence)
-   - Weaknesses / gaps (each referencing transcript segment evidence)
-   - Actionable improvement recommendations
-3. Generates an **interviewer full report** and supports producing a **filtered candidate feedback view** (stripping internal interviewer notes/raw scoring rationale as configured).
-4. Candidate never sees anything until the interviewer explicitly approves and releases it.
+```mermaid
+flowchart TD
+    Start["START (Completed Room + Valid Dual Consent)"] --> Collect["collect_and_validate (Bounded Transcript + Redact PII)"]
+    Collect --> Cov["analyze_coverage (Deterministic Python Scoring)"]
+    Cov -->|"No evidence"| Insuf["build_insufficient_report (Null Scores, 0 LLM Calls)"]
+    Cov -->|"Evidence exists"| T["analyze_technical (Parallel)"]
+    Cov -->|"Evidence exists"| PS["analyze_problem_solving (Parallel)"]
+    Cov -->|"Evidence exists"| SG["identify_strengths_gaps (Parallel)"]
+    Cov -->|"Evidence exists"| Rec["generate_recommendations (Parallel)"]
+    T --> Agg["aggregate_scores (Checkpoint)"]
+    PS --> Agg
+    SG --> Agg
+    Rec --> Agg
+    Agg --> Exec["generate_executive_summary"]
+    Exec --> Val["validate_report (Verbatim Quote Check)"]
+    Val -->|"Invalid & retries left"| Rep["repair_technical (Bounded Retry)"]
+    Rep --> Val
+    Val -->|"Valid or budget exhausted"| Fin["finalize_report -> Draft vN"]
+    Insuf --> End["END"]
+    Fin --> End
+```
+
+- **Configurable report model:** Uses `GROQ_MODEL_REPORT` when set, falling back to `GROQ_MODEL_STRONG` (independent of `GROQ_MODEL_FAST` used for live evaluations).
+- **Deterministic scoring methodology (`app/services/report_scoring.py`):** Difficulty-weighted averages (`easy=1.0`, `medium=1.25`, `hard=1.5`). Skipped, unanswered, and `insufficient_evidence` questions are strictly excluded from denominators (never scored as `0`). Interviewer score overrides take precedence when present. `problem_solving_score` aggregates evaluated `problem-solving` questions (or returns `null` when none exist).
+- **Prompts & fairness (`report-v1.0.0`):** Forbids fabricated strengths/quotes, personality/honesty/emotion/confidence inference, and automated hire/no-hire verdicts. Explicitly requires human review.
 
 ---
 
