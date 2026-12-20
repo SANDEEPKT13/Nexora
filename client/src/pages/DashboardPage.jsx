@@ -16,6 +16,14 @@ const ROOM_STATUS_BADGE = {
   completed: { tone: 'degraded', label: 'Completed' },
 };
 
+const REPORT_BADGE_STYLE = {
+  draft: 'border-amber-500/35 bg-amber-500/10 text-amber-200',
+  approved: 'border-emerald-500/35 bg-emerald-500/10 text-emerald-200',
+  published: 'border-emerald-400/50 bg-emerald-500/20 text-emerald-100',
+  generating: 'border-sky-500/35 bg-sky-500/10 text-sky-200',
+  failed: 'border-rose-500/35 bg-rose-500/10 text-rose-200',
+};
+
 export function DashboardPage() {
   const { user, logout } = useAuth();
   const navigate = useNavigate();
@@ -360,6 +368,15 @@ export function DashboardPage() {
                         <span className="rounded-full border border-slate-700 bg-slate-950 px-2.5 py-0.5 text-[11px] font-medium capitalize text-slate-300">
                           {room.myRole}
                         </span>
+                        {room.reportStatus && room.reportStatus !== 'none' ? (
+                          <span
+                            className={`rounded-full border px-2.5 py-0.5 text-[11px] font-medium capitalize ${
+                              REPORT_BADGE_STYLE[room.reportStatus] || 'border-slate-700 bg-slate-900 text-slate-300'
+                            }`}
+                          >
+                            Report: {room.reportStatus}
+                          </span>
+                        ) : null}
                       </div>
                       <p className="mt-1 text-xs text-slate-400">
                         Role: <span className="text-slate-200">{room.jobRole}</span> ·{' '}
@@ -383,6 +400,14 @@ export function DashboardPage() {
                         >
                           {copiedRoomId === room.id ? 'Copied!' : 'Copy link'}
                         </button>
+                      ) : null}
+                      {room.status === 'completed' || room.reportStatus === 'published' ? (
+                        <Link
+                          to={`/rooms/${room.id}/report`}
+                          className="rounded-lg border border-sky-500/40 bg-sky-500/10 px-3 py-1.5 text-xs font-medium text-sky-200 transition hover:bg-sky-500/20"
+                        >
+                          {room.myRole === 'interviewer' ? 'Report' : 'Feedback'}
+                        </Link>
                       ) : null}
                       <Link
                         to={`/rooms/${room.id}`}

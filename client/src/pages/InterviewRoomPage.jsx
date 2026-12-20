@@ -768,6 +768,15 @@ export function InterviewRoomPage() {
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
+            {isCompleted ? (
+              <Link
+                to={`/rooms/${room.id}/report`}
+                className="rounded-lg border border-sky-500/40 bg-sky-500/15 px-3 py-2 text-xs font-medium text-sky-200 transition hover:bg-sky-500/25"
+              >
+                {isInterviewer ? 'Performance report' : 'Feedback report'}
+              </Link>
+            ) : null}
+
             {isInterviewer && !isCompleted && room.inviteCode ? (
               <button
                 type="button"

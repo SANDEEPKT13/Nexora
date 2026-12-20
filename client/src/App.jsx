@@ -9,6 +9,7 @@ import { RegisterPage } from './pages/RegisterPage.jsx';
 import { DashboardPage } from './pages/DashboardPage.jsx';
 import { JoinRoomPage } from './pages/JoinRoomPage.jsx';
 import { InterviewRoomPage } from './pages/InterviewRoomPage.jsx';
+import { InterviewReportPage } from './pages/InterviewReportPage.jsx';
 import { NotFoundPage } from './pages/NotFoundPage.jsx';
 
 export function App() {
@@ -66,6 +67,14 @@ export function App() {
             element={
               <ProtectedRoute>
                 <InterviewRoomPage />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/rooms/:roomId/report"
+            element={
+              <ProtectedRoute>
+                <InterviewReportPage />
               </ProtectedRoute>
             }
           />
