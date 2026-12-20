@@ -1,0 +1,31 @@
+{
+  "dataset_version": "stt-wer-v1.0.0",
+  "workflow": "speech_to_text",
+  "synthetic_notice": "Synthetic reference/hypothesis pairs for Word Error Rate (WER) calculation. Live audio WER requires real recordings.",
+  "cases": [
+    {
+      "id": "stt-clean-sentence",
+      "category": "normal",
+      "reference": "We use short lived JWT access tokens stored in memory with HTTP only refresh cookies",
+      "hypothesis": "We use short-lived JWT access tokens stored in memory with HTTP-only refresh cookies"
+    },
+    {
+      "id": "stt-technical-jargon",
+      "category": "edge",
+      "reference": "Mongoose findOneAndUpdate ensures atomic seat allocation inside MongoDB",
+      "hypothesis": "Mongoose find one and update ensures atomic seat allocation inside Mongo DB"
+    },
+    {
+      "id": "stt-filler-words",
+      "category": "normal",
+      "reference": "TURN servers relay encrypted WebRTC packets behind symmetric NAT firewalls",
+      "hypothesis": "um turn servers relay encrypted webrtc packets behind symmetric nat firewalls"
+    },
+    {
+      "id": "stt-empty-silence",
+      "category": "edge",
+      "reference": "",
+      "hypothesis": ""
+    }
+  ]
+}

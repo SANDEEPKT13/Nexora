@@ -1,0 +1,53 @@
+{
+  "dataset_version": "report-suite-v1.0.0",
+  "workflow": "report_generation",
+  "synthetic_notice": "Synthetic interviews verifying deterministic aggregation, skipped exclusions, overrides, and insufficient evidence.",
+  "cases": [
+    {
+      "id": "rep-mixed-with-override-and-skip",
+      "category": "normal",
+      "expected_technical_score": 8.6,
+      "expected_completeness_score": 6.4,
+      "expected_problem_solving_score": 9.0,
+      "request": {
+        "room_id": "eval-rep-1",
+        "report_version": 1,
+        "interview_title": "Backend Loop",
+        "job_role": "Backend Engineer",
+        "duration_seconds": 1800,
+        "questions": [
+          {"question_id": "q1", "question_text": "Easy Q", "category": "technical", "difficulty": "easy", "status": "asked"},
+          {"question_id": "q2", "question_text": "Hard PS", "category": "problem-solving", "difficulty": "hard", "status": "asked"},
+          {"question_id": "q3", "question_text": "Skipped Q", "category": "technical", "difficulty": "hard", "status": "skipped"},
+          {"question_id": "q4", "question_text": "Unanswered Q", "category": "behavioral", "difficulty": "medium", "status": "pending"}
+        ],
+        "evaluations": [
+          {"evaluation_id": "e1", "question_id": "q1", "assessment_status": "correct", "technical_score": 8.0, "completeness_score": 7.0},
+          {"evaluation_id": "e2", "question_id": "q2", "assessment_status": "partially_correct", "technical_score": 6.0, "completeness_score": 6.0, "override_technical_score": 9.0}
+        ],
+        "transcript_segments": [
+          {"segment_id": "s1", "speaker_role": "candidate", "text": "We used atomic findOneAndUpdate and unique indexes.", "start_ms": 5000}
+        ]
+      }
+    },
+    {
+      "id": "rep-zero-evidence",
+      "category": "edge",
+      "expected_technical_score": null,
+      "expected_completeness_score": null,
+      "expected_problem_solving_score": null,
+      "request": {
+        "room_id": "eval-rep-2",
+        "report_version": 1,
+        "interview_title": "Cancelled Screen",
+        "job_role": "Full-Stack Engineer",
+        "duration_seconds": 120,
+        "questions": [
+          {"question_id": "q1", "question_text": "Explain HTTP CORS.", "category": "technical", "difficulty": "easy", "status": "pending"}
+        ],
+        "evaluations": [],
+        "transcript_segments": []
+      }
+    }
+  ]
+}

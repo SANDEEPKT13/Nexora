@@ -1,6 +1,17 @@
-# Minimal Module 1 dependencies (no LLM, LangChain, or LangGraph packages yet)
+# Core FastAPI + validation
 fastapi>=0.110.0,<1.0.0
 uvicorn[standard]>=0.27.0,<1.0.0
 pydantic>=2.6.0,<3.0.0
 pydantic-settings>=2.2.0,<3.0.0
 python-dotenv>=1.0.0,<2.0.0
+python-multipart>=0.0.9,<1.0.0
+
+# Resume PDF parsing (Module 6 — no OCR yet)
+pymupdf>=1.24.0,<2.0.0
+
+# LLM orchestration foundation (configured in Module 6; invoked starting Module 7)
+# Pin greenlet to a prebuilt wheel version compatible with Python 3.9 on Windows.
+greenlet>=3.0.3,<3.2.0; python_version < "3.10"
+langchain>=0.3.0,<1.0.0
+langgraph>=0.2.0,<1.0.0
+langchain-groq>=0.2.0,<1.0.0

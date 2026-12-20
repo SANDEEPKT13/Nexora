@@ -1,0 +1,31 @@
+{
+  "dataset_version": "followup-suite-v1.0.0",
+  "workflow": "followup_generation",
+  "synthetic_notice": "Synthetic cases for evaluating contextual follow-up focus and relevance.",
+  "cases": [
+    {
+      "id": "fu-shallow-answer",
+      "category": "normal",
+      "expected_focus": "probe",
+      "question_text": "How do you prevent SQL or NoSQL injection?",
+      "answer_text": "I always sanitize inputs before sending them to the database.",
+      "relevant_concepts": ["parameterized", "zod", "validation", "query", "escape", "schema"]
+    },
+    {
+      "id": "fu-strong-answer",
+      "category": "normal",
+      "expected_focus": "deepen",
+      "question_text": "How does WebRTC handle NAT traversal?",
+      "answer_text": "Clients gather ICE candidates using STUN servers for reflexive addresses and fall back to time-limited TURN relay credentials when symmetric NAT blocks direct peer connectivity.",
+      "relevant_concepts": ["ice", "restart", "turn", "credential", "latency", "relay", "nat", "ttl"]
+    },
+    {
+      "id": "fu-ambiguous-stt",
+      "category": "edge",
+      "expected_focus": "clarify",
+      "question_text": "Explain how refresh token rotation defends against replay.",
+      "answer_text": "When the old cookie comes back we check the hash and if it is stale we revoke the whole thing.",
+      "relevant_concepts": ["family", "reuse", "revoke", "token", "rotation", "session"]
+    }
+  ]
+}

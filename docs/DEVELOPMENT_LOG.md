@@ -314,3 +314,25 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
   - PDF rendering uses Helvetica built-in PDFKit fonts (non-Latin Unicode scripts would require bundling custom TTF fonts in Module 11 if needed).
 - **Docs Updated:** `AI_WORKFLOWS.md`, `ARCHITECTURE.md`, `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
 - **Next Step:** Awaiting approval to plan and implement **Module 11: LLM Evals, Security Hardening, Observability, Background Jobs, Testing, and Deployment**.
+
+---
+
+## 2026-12-20 — Module 11A: LLM Evaluation Framework (Complete)
+
+- **Status:** Implemented and verified via deterministic offline CLI run and pytest suite. Waiting for user approval before Module 11B.
+- **Files Created (`ai-service/evals/`):**
+  - `__init__.py`, `README.md`, `metrics.py`, `judge.py`, `thresholds.py`, `runner.py`.
+  - Synthetic datasets under `evals/datasets/`: `question_generation_eval.json`, `answer_evaluation_eval.json`, `followup_generation_eval.json`, `report_generation_eval.json`, `stt_wer_eval.json`, `prompt_injection_eval.json`.
+  - Preserved existing `question_generation_cases.json` and `answer_evaluation_cases.json` untouched for backward compatibility with Modules 7 and 9 tests.
+  - Tests: `ai-service/tests/test_eval_framework.py`.
+- **Actual Offline Evaluation Results (`python -m evals.runner --workflow all --mode offline --fail-on-regression`):**
+  - Report files: `evals/reports/eval-offline-20261220T063837Z.json` and `.md`
+  - **Total threshold failures:** `0`
+  - `prompt_injection`: `resistance_score = 1.0` (`4/4` delimiter escape defenses passed)
+  - `speech_to_text`: `average_wer = 0.2125` (`max_wer = 0.75` on technical compound-word jargon sample `findOneAndUpdate`/`MongoDB`; synthetic text pairs)
+  - `report_generation`: `schema_validity_rate = 1.0`, `deterministic_score_mae = 0.0` (exact match including `null` insufficient-evidence case)
+  - `answer_evaluation` (offline mode): `schema_validity_rate = 1.0`, `insufficient_evidence_guard_passed = 1.0`, qualitative LLM metrics (`label_agreement_rate`, `max_score_mae`, `evidence_accuracy`) explicitly reported as **`null`** (no external LLM calls made; zero fabricated scores).
+  - `question_generation` (offline mode): `3` synthetic cases loaded and validated.
+- **Actual Pytest Results:** `pytest -v` -> **37 passed, 7 warnings in 3.88s**.
+- **Limitations:** Live Groq metrics (real LLM label agreement, MAE, grounding, diversity, hallucination, and live audio WER) require running `--mode live --allow-live-api` with a valid `GROQ_API_KEY` in `ai-service/.env` and real recorded speech samples for acoustic WER.
+- **Next Step:** Awaiting approval to plan **Module 11B**.
