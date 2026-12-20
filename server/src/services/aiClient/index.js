@@ -21,12 +21,13 @@ export function createAiClient(config) {
   const timeoutMs = config.AI_SERVICE_TIMEOUT_MS || 15000;
   const maxRetries = config.AI_SERVICE_MAX_RETRIES ?? 1;
 
-  async function requestWithRetry(path, buildFetchOptions) {
+  async function requestWithRetry(path, buildFetchOptions, customTimeoutMs = null) {
     let lastError = null;
+    const effectiveTimeout = customTimeoutMs || timeoutMs;
 
     for (let attempt = 0; attempt <= maxRetries; attempt += 1) {
       const controller = new AbortController();
-      const timer = setTimeout(() => controller.abort(), timeoutMs);
+      const timer = setTimeout(() => controller.abort(), effectiveTimeout);
 
       try {
         const options = buildFetchOptions();
@@ -136,6 +137,22 @@ export function createAiClient(config) {
           body: form,
         };
       });
+    },
+
+    /**
+     * Runs the internal LangGraph personalized question-generation workflow.
+     * Uses a longer timeout because the graph runs parallel LLM stages + validation.
+     */
+    async generateQuestions(payload) {
+      return requestWithRetry(
+        '/v1/questions/generate',
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }),
+        Math.max(timeoutMs, 60000)
+      );
     },
   };
 }

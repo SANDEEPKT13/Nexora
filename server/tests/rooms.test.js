@@ -138,6 +138,13 @@ describe('private interview rooms and Socket.io chat (MongoDB)', () => {
   before(async () => {
     const config = makeConfig();
     await mongoose.connect(TEST_DB_URI, { serverSelectionTimeoutMS: 5000 });
+    // Ensure unique indexes (including Message idempotency) finish building before tests run.
+    await Promise.all([
+      User.init(),
+      InterviewRoom.init(),
+      RoomMembership.init(),
+      Message.init(),
+    ]);
     const app = createApp(config);
     httpServer = http.createServer(app);
     io = createSocketServer(httpServer, config);

@@ -12,6 +12,7 @@ import { messagesQuerySchema } from './rooms.validation.js';
 import { AppError } from '../../utils/AppError.js';
 import { buildIceServers } from '../../utils/iceConfig.js';
 import { roomChannelName } from '../../sockets/channels.js';
+import { markRoomQuestionSetsStale } from '../questions/questions.service.js';
 
 export function createRoomsController(config) {
   return {
@@ -124,6 +125,7 @@ export function createRoomsController(config) {
         );
 
         const io = req.app.locals.io;
+        await markRoomQuestionSetsStale(result.roomId, io);
         if (io) {
           io.to(roomChannelName(result.roomId)).emit('room:preparation-updated', {
             roomId: result.roomId,

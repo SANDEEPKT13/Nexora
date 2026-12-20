@@ -113,6 +113,29 @@ const interviewRoomSchema = new mongoose.Schema(
         default: null,
       },
     },
+    // Module 7 — Explicit candidate permission required before sending resume/profile
+    // context to external LLM providers for interviewer question generation.
+    aiQuestionPermission: {
+      status: {
+        type: String,
+        enum: ['pending', 'granted', 'revoked'],
+        default: 'pending',
+      },
+      updatedAt: {
+        type: Date,
+        default: null,
+      },
+      updatedBy: {
+        type: mongoose.Schema.Types.ObjectId,
+        ref: 'User',
+        default: null,
+      },
+    },
+    // Incremented whenever resume or preparation context changes to flag stale question sets.
+    prepVersion: {
+      type: Number,
+      default: 1,
+    },
   },
   {
     timestamps: true,

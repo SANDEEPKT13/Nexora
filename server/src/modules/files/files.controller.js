@@ -1,6 +1,7 @@
 import multer from 'multer';
 import { AppError } from '../../utils/AppError.js';
 import { requireRoomMembership } from '../rooms/rooms.service.js';
+import { markRoomQuestionSetsStale } from '../questions/questions.service.js';
 import { roomChannelName } from '../../sockets/channels.js';
 import {
   deleteAuthorizedFile,
@@ -97,6 +98,7 @@ export function createFilesController(config, storage, aiClient) {
         });
 
         const io = req.app.locals.io;
+        await markRoomQuestionSetsStale(req.params.roomId, io);
         if (io) {
           io.to(roomChannelName(req.params.roomId)).emit('file:resume-updated', {
             roomId: req.params.roomId,
@@ -165,6 +167,9 @@ export function createFilesController(config, storage, aiClient) {
         });
 
         const io = req.app.locals.io;
+        if (result.purpose === 'resume') {
+          await markRoomQuestionSetsStale(req.params.roomId, io);
+        }
         if (io) {
           io.to(roomChannelName(req.params.roomId)).emit('file:deleted', {
             roomId: req.params.roomId,
@@ -197,6 +202,10 @@ export function createFilesController(config, storage, aiClient) {
             }
           },
         });
+
+        if (!result.stale && result.activeResume?.resumeParsing?.status === 'completed') {
+          await markRoomQuestionSetsStale(req.params.roomId, io);
+        }
 
         return res.status(200).json(result);
       } catch (err) {

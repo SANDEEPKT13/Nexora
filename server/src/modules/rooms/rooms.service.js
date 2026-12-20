@@ -49,6 +49,11 @@ function serializeRoom(room, myRole, memberships = []) {
     myRole,
     ...(myRole === 'interviewer' ? { inviteCode: room.inviteCode } : {}),
     activeResumeFileId: room.activeResumeFileId ? String(room.activeResumeFileId) : null,
+    prepVersion: room.prepVersion || 1,
+    aiQuestionPermission: {
+      status: room.aiQuestionPermission?.status || 'pending',
+      updatedAt: room.aiQuestionPermission?.updatedAt || null,
+    },
     preparation: {
       candidateExperienceLevel: room.preparation?.candidateExperienceLevel || '',
       candidateSkills: room.preparation?.candidateSkills || [],
