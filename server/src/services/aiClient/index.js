@@ -195,5 +195,22 @@ export function createAiClient(config) {
         signal || null
       );
     },
+
+    /**
+     * Runs the internal LangGraph live answer evaluation workflow (fast model tier).
+     * Supports external AbortSignal so consent revocation cancels in-flight evaluations.
+     */
+    async evaluateAnswer(payload, { signal } = {}) {
+      return requestWithRetry(
+        '/v1/evaluations/answer',
+        () => ({
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(payload),
+        }),
+        Math.max(timeoutMs, 30000),
+        signal || null
+      );
+    },
   };
 }

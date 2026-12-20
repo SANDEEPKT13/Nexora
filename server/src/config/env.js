@@ -166,6 +166,26 @@ const envSchema = z
       .min(1)
       .max(8)
       .default(2),
+
+    // Module 9 — Live answer evaluation (interviewer-only, consent-gated)
+    MAX_CONCURRENT_EVAL_PER_ROOM: z.coerce
+      .number()
+      .int()
+      .min(1)
+      .max(4)
+      .default(1),
+    EVAL_MAX_CONTEXT_SEGMENTS: z.coerce
+      .number()
+      .int()
+      .min(4)
+      .max(60)
+      .default(24),
+    EVAL_AUTO_SILENCE_MS: z.coerce
+      .number()
+      .int()
+      .min(3000)
+      .max(30000)
+      .default(8000),
   })
   .superRefine((data, ctx) => {
     const isProduction = data.NODE_ENV === 'production';
