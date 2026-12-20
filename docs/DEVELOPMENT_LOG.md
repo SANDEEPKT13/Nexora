@@ -384,3 +384,44 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
   - `server/` tests (`npm test`): **49/49 passed, 0 failed, 0 warnings** (13 suites, 28.5s) — includes payload privacy guard, idempotent duplicate enqueue returning existing `jobId`, candidate `403` isolation, concurrent two-worker duplicate claim allowing strictly `1` execution, stale `prepVersion` discard, and Redis-disabled graceful fallback keeping `/api/health` healthy.
 - **Environment Limitation (Honest Check):** Local Redis was probed (`127.0.0.1:6379`) and is **not running** on this machine (`TcpTestSucceeded: False`). Live Redis/BullMQ queue round-trips require starting Redis locally (e.g., via Docker or native Windows Redis/Memurai) with `REDIS_ENABLED=true`.
 - **Next Step:** Awaiting approval to plan **Module 11D**.
+
+---
+
+## 2026-12-20 — Module 11D: Security and Privacy Hardening (Complete)
+
+- **Status:** Audited, hardened, regression-tested, and documented. Waiting for user approval before Module 11E.
+- **Audit Findings (Actual Checks):**
+  - `npm audit --omit=dev`: **0 vulnerabilities** in both `server/` and `client/`.
+  - Source secret & XSS sink scan across `client/src`, `server/src`, and `ai-service/app`: **0 hardcoded secrets** (`mongodb+srv://` matched Zod validator only), **0** `dangerouslySetInnerHTML`, `innerHTML`, or `eval()` calls.
+  - `.gitignore` excludes `.env`, `.env.*` (`!.env.example`), `uploads/`, `server/uploads/`, `node_modules/`, `.venv/`, and logs.
+- **Security & Privacy Additions:**
+  - **NoSQL operator-injection defense (`server/src/middleware/sanitizeInput.js`):** strips `$`-prefixed and dotted keys from `req.body` and `req.query` globally before route handlers.
+  - **Cascading room data deletion (`server/src/modules/privacy/`):** `DELETE /api/rooms/:roomId/data` (strictly `interviewer`-only) immediately aborts active STT/evaluation sessions, removes physical storage objects (local or S3), deletes `FileRecord`, `TranscriptSegment`, `QuestionSet`, `AnswerEvaluation`, `InterviewReport`, and `AIJob` records, clears room prep fields, resets permissions/consent, and emits `room:data-deleted`.
+  - **Private S3-compatible storage adapter (`server/src/services/storage/s3Storage.js`):** lazy dynamic import of `@aws-sdk/client-s3`, private objects only (no public ACLs), server-side encryption (`AES256`), key traversal checks, authorized streaming downloads, configured via `STORAGE_DRIVER=s3` + `S3_*` env vars.
+  - **Documentation:** created `docs/SECURITY_AND_PRIVACY.md` covering controls, retention schedule, deletion scope, backup/Groq retention limitations, S3 migration steps, and honest remaining risks (no claim of "100% secure" or automatic legal compliance).
+- **Actual Test Results:**
+  - `server/` tests (`npm test`): **52/52 passed, 0 failed, 0 warnings** (14 suites, 32.9s; includes new `tests/security.test.js`).
+  - `ai-service/` pytest (`pytest -q`): **39 passed, 7 warnings in 4.32s**.
+  - `client/` production build (`npm run build`): **exit code 0**, built in **4.33s**.
+- **Next Step:** Awaiting approval to plan **Module 11E**.
+
+---
+
+## 2026-12-20 — Module 11E: Docker and CI/CD (Complete)
+
+- **Status:** Container configurations, Compose stack, GitHub Actions CI workflows, and deployment documentation created and syntax-validated. Waiting for user approval before Module 11F.
+- **Docker Files Created:**
+  - `client/Dockerfile` (multi-stage Node build → non-root `nginxinc/nginx-unprivileged:1.27-alpine`, `/healthz`, security headers), `client/nginx.conf`, `client/.dockerignore`.
+  - `server/Dockerfile` (multi-stage production `npm ci --omit=dev` → non-root `nexora` user, exec-form `CMD` for `SIGTERM`, `/api/health` check; **shared by both `server` and `worker`**), `server/.dockerignore`.
+  - `ai-service/Dockerfile` (multi-stage Python 3.11-slim wheel install → non-root `nexora` user, `/health` check), `ai-service/.dockerignore`.
+  - `docker-compose.yml` (6 services: `client`, `server`, `worker`, `ai-service`, `mongodb`, `redis` on private `nexora-internal` bridge network; only `client:8080` and `server:5000` expose host ports; named volumes + health checks + graceful stop periods).
+  - `.env.compose.example` (placeholder secrets template only — no credentials baked into images).
+- **GitHub Actions Workflows Created:**
+  - `.github/workflows/ci.yml` (PRs & pushes to `main`, **no auto-deploy / no image push**): client audit/build, server `mongo:7` tests/audit/syntax, ai-service `pytest` + offline deterministic eval regression check, secret/XSS sink scan, and Docker image build validation with caching.
+  - `.github/workflows/eval-live.yml` (`workflow_dispatch` manual trigger only): opt-in paid Groq LLM evaluations uploading JSON/Markdown artifacts.
+- **Docs Created/Updated:** `docs/DEPLOYMENT.md`, `docs/ROADMAP.md`, `docs/DEVELOPMENT_LOG.md`.
+- **Actual Verification Results:**
+  - `docker compose --env-file .env.compose.example config --quiet` -> **`COMPOSE_CONFIG_VALID`** (exit code `0`).
+  - `node --check server\src\server.js` & `worker.js` -> passed.
+  - **Honest environment note:** Docker Desktop Linux Engine daemon is **not currently running** on this machine (`open //./pipe/dockerDesktopLinuxEngine: The system cannot find the file specified`), so live `docker build` / `docker compose up --build` execution was not run locally here. Start Docker Desktop to execute full image builds and Compose smoke tests.
+- **Next Step:** Awaiting approval to plan **Module 11F**.

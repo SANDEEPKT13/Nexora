@@ -1,0 +1,54 @@
+name: NEXORA Live LLM Evaluation (Manual)
+
+# Cost-control invariant: NEVER run automatically on pull requests or pushes.
+on:
+  workflow_dispatch:
+    inputs:
+      workflow:
+        description: Workflow to evaluate against live Groq API
+        required: true
+        default: answer_evaluation
+        type: choice
+        options:
+          - answer_evaluation
+          - question_generation
+          - all
+      model:
+        description: Optional Groq model override (blank uses service default)
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  live-eval:
+    name: Run Opt-In Live Groq Evaluation
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: ai-service
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: ai-service/requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - name: Execute live evaluation
+        env:
+          APP_ENV: test
+          INTERNAL_SERVICE_SECRET: ci-eval-internal-secret-123456
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+        run: |
+          MODEL_ARG=""
+          if [ -n "${{ inputs.model }}" ]; then
+            MODEL_ARG="--model ${{ inputs.model }}"
+          fi
+          python -m evals.runner --workflow "${{ inputs.workflow }}" --mode live --allow-live-api $MODEL_ARG
+      - uses: actions/upload-artifact@v4
+        with:
+          name: live-eval-reports
+          path: ai-service/evals/reports/

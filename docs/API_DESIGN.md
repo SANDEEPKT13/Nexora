@@ -74,6 +74,7 @@ Success responses return JSON resource objects or `{ data, meta }`. Error respon
 | 11C | `POST /api/jobs` | Room member / **Interviewer** (by type) | Enqueue idempotent background AI job (`resume_parse`, `question_generation`, `report_generation`); ID-only Redis payload; sync fallback when Redis is disabled/down |
 | 11C | `GET /api/jobs/:jobId` | Authorized role | Poll background AI job status (`queued` \| `processing` \| `completed` \| `failed`) |
 | 11C | `GET /api/jobs/rooms/:roomId` | Room member (role-filtered) | List recent jobs for a room (candidates see only `resume_parse`) |
+| 11D | `DELETE /api/rooms/:roomId/data` | **Interviewer only** | Cascading purge of storage objects, resumes, transcripts, questions, evaluations, reports, and queued/stored AI jobs |
 
 ---
 
