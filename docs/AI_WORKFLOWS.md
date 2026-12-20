@@ -1,12 +1,12 @@
 # NEXORA 2.0 — AI Workflows & Safety Design
 
-> **Status:** Architecture specification — AI workflows start in Module 6 after the core P2P platform works.
+> **Status:** **Module 6** (FastAPI foundation, `LLMProvider` abstraction, structured JSON logging, internal auth, and PyMuPDF PDF resume parsing) is **implemented**. LLM invocations start in Module 7.
 
 ## Core Design Principles
 
 1. **Untrusted input isolation:** Resumes, uploaded documents, chat messages, and transcripts are **untrusted data**, never instructions. Prompts separate system rules from user content using explicit delimiters and instruct models to ignore embedded commands.
 2. **Structured Pydantic contracts:** Every AI endpoint validates both inputs and outputs with strict Pydantic models (types, enums, length limits, score ranges). Malformed outputs trigger bounded retry or safe failure — never raw unvalidated pass-through.
-3. **Centralized model routing:** All Groq model IDs live in `ai-service/app/core/model_router.py` (driven by config/env).
+3. **Centralized model routing:** All Groq model IDs live in `ai-service/app/providers/llm/provider.py` and `ai-service/app/core/config.py` (driven by config/env).
    - **Fast model tier:** Live answer evaluation and follow-up generation.
    - **Strong model tier:** Personalized question generation and final interview reports.
 4. **Evidence grounding:** Evaluations and reports must cite actual `transcriptSegmentId` references and explicit rubric criteria to reduce hallucinations and unsupported judgments.

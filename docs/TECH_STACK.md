@@ -10,8 +10,8 @@ Every dependency must justify its complexity. This document distinguishes **conf
 | App Backend | Node.js, Express.js | Primary gateway, REST API, auth, RBAC, consent state, storage orchestration | Single browser-facing trust boundary; strong async I/O for real-time coordination |
 | Real-Time | Socket.io, WebRTC, STUN/TURN | Signaling, chat, presence, scoped interviewer-only events, P2P audio/video | Socket.io gives rooms/reconnects out of the box; WebRTC keeps media low-latency peer-to-peer |
 | Database | MongoDB, Mongoose | Users, rooms, memberships, refresh tokens, transcripts, jobs, reports | Flexible document schemas fit evolving interview/report structures cleanly |
-| AI Backend | Python, FastAPI | Internal-only AI API, validation, orchestration | Best ecosystem for LLM workflows, audio/document parsing, and Pydantic validation |
-| AI Orchestration | LangChain, LangGraph, Pydantic | Conditional follow-up workflows, structured validated outputs | LangGraph models explicit stateful branching; Pydantic enforces strict output contracts |
+| AI Backend | Python (3.9+), FastAPI, PyMuPDF (`fitz`) | Internal-only AI API, validation, in-memory PDF resume parsing (no OCR yet) | Fast/reliable PDF text extraction without sending untrusted files to LLMs prematurely |
+| AI Orchestration | LangChain (`langchain-groq`), LangGraph, Pydantic v2 | Configured `LLMProvider` abstraction & strict API contracts (`greenlet<3.2` pinned for Python 3.9 Windows wheels) | LangGraph ready for conditional workflows (Module 9); Pydantic enforces strict contracts |
 | LLM & Initial STT | Groq API (LLMs + Whisper) | Fast/strong model routing for eval/questions/reports; initial chunked STT | Low latency for live workflows; Whisper behind an abstraction allows swapping later |
 | File Storage (Dev) | Local disk behind storage interface | Resumes and shared room files | Zero infra overhead during dev; interface isolates S3 migration |
 

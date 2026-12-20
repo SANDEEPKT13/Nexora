@@ -157,3 +157,31 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
 - **Docs Updated:** `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
 - **Known Limitations:** Files are stored on local disk (`server/uploads/`, excluded from Git); migrate the storage interface to S3-compatible object storage before production deployment.
 - **Next Step:** Awaiting approval to plan and implement **Module 6: FastAPI AI Service Foundation and Pydantic Schemas**.
+
+---
+
+## 2026-12-20 — Module 6: AI Service Integration and Resume Parsing (Complete)
+
+- **Status:** Implemented and verified across Python unit/API tests, Node.js integration tests, live cross-service smoke test (`createAiClient` ↔ FastAPI), and frontend production build. Waiting for user approval before starting Module 7.
+- **Python AI Service (`ai-service/`):**
+  - Dependencies added: `python-multipart`, `pymupdf` (`1.26.5`), `langchain` (`0.3.30`), `langgraph` (`0.6.11`), `langchain-groq` (`0.3.8`), plus `greenlet>=3.0.3,<3.2.0; python_version < "3.10"` (prebuilt wheel fix for Python 3.9 on Windows without MSVC Build Tools).
+  - Config & core: updated `app/core/config.py` (centralized `INTERNAL_SERVICE_SECRET`, `GROQ_*` routing, temperature/timeout/retries, PDF limits), `app/core/logging.py` (JSON structured logger — zero resume text/PII/secrets), `app/core/security.py` (constant-time `hmac.compare_digest` check on `X-Internal-Service-Token`).
+  - LLM abstraction: `app/providers/llm/provider.py` (`LLMProvider` wrapping `ChatGroq`, lazy-imported, **never invoked in Module 6**).
+  - Parsing & schemas: `app/schemas/resume.py`, `app/services/resume_parser.py` (PyMuPDF in-memory stream parsing, page markers, whitespace normalization, graceful `CORRUPTED_PDF`/`ENCRYPTED_PDF`/`SCANNED_PDF`/`EMPTY_PDF`, page cap & char truncation warnings).
+  - Routes & errors: preserved `GET /health`, added `GET /ready`, added internal `POST /v1/resumes/parse`; centralized JSON error envelopes in `app/main.py`.
+- **Node.js Gateway (`server/`):**
+  - Env config (`env.js` & `.env.example`): `INTERNAL_SERVICE_SECRET`, `AI_SERVICE_TIMEOUT_MS`, `AI_SERVICE_MAX_RETRIES`. Synced matching random `INTERNAL_SERVICE_SECRET` in local `server/.env` & `ai-service/.env` (untracked).
+  - Added `getFileBuffer()` on `localStorage.js` and reusable `services/aiClient/index.js` (`AbortController` timeout, bounded exponential retries on transient/50x errors only, multipart byte transfer).
+  - Extended `file.model.js` with `resumeParsing` (`status`, `extractedText` with `select: false`, `pageCount`, `charCount`, `truncated`, `warnings`, `errorCode`, `errorMessage`, timestamps).
+  - Added `POST /api/rooms/:roomId/resume/parse` (atomic `processing` lock rejecting duplicates with `409`, stale-result guard `{ _id, roomId, isActiveResume: true }`, graceful `AI_SERVICE_UNAVAILABLE` handling) and `GET /api/rooms/:roomId/resume/extracted` (authorized room members only; never broadcast over Socket.io).
+- **Frontend (`client/`):**
+  - Added `parseResumeRequest` & `getExtractedResumeRequest` in `api/files.js`.
+  - Extended `FilesAndPrepPanel.jsx` Resume tab with status badge, Parse/Re-parse/Retry button, warnings, scanned/encrypted PDF error messages, and on-demand plain-text `<pre>` preview (clears automatically when resume changes/deletes).
+- **Actual Test Results:**
+  - `server/` test suite (`npm test`): **33/33 passed, 0 failed, 0 warnings** (10.88s) — includes 4 new AI integration suites (authorized parse & preview + no `extractedText` in Socket.io, duplicate `409` & stale-result discard on mid-flight replace, scanned PDF & AI downtime resilience, `createAiClient` auth header mapping).
+  - `ai-service/` pytest (`pytest -v`): **11/11 passed** (1.59s, 5 benign SWIG/PyMuPDF deprecation warnings on Python 3.9).
+  - Live cross-service smoke test (Node `createAiClient` → live Uvicorn FastAPI on `127.0.0.1:8000`): `READY: ready AUTH_OK: true PYMUPDF: true`, `PARSE_STATUS: completed PAGES: 1 HAS_TEXT: true`.
+  - `client/` production build (`npm run build`): succeeded in 3.33s (`index.html` `0.48 kB`, CSS `35.92 kB`, JS `375.78 kB`).
+- **Known Limitations:** Scanned/image-only PDFs return `SCANNED_PDF` (OCR intentionally deferred); `GROQ_API_KEY` is configured as optional placeholder and not invoked until Module 7.
+- **Docs Updated:** `ARCHITECTURE.md`, `API_DESIGN.md`, `DATABASE_DESIGN.md`, `AI_WORKFLOWS.md`, `TECH_STACK.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
+- **Next Step:** Awaiting approval to plan and implement **Module 7: Resume Analysis and Personalized Question Generation**.

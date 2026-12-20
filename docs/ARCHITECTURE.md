@@ -58,7 +58,13 @@ flowchart LR
 3. Signaling (`webrtc:ready`, `webrtc:offer`, `webrtc:answer`, `webrtc:ice-candidate`, `media:state`) flows through `server/` with Zod validation, rate limits, and strict room-membership checks — **SDP/ICE payloads are never logged**, and media flows directly peer-to-peer (or via TURN when strict NATs require relay).
 4. Clients use the **Perfect Negotiation** pattern (`candidate` polite, `interviewer` impolite) to eliminate offer collisions, queue early ICE candidates until `remoteDescription` is set, swap camera ↔ screen share via `RTCRtpSender.replaceTrack()`, and trigger ICE restarts on stalled/failed connections.
 
-### 3. Consent-Gated Audio Capture & Transcription (Module 8)
+### 3. Internal AI Gateway & Resume Parsing (Module 6)
+1. Authorized room members trigger `POST /api/rooms/:roomId/resume/parse` on `server/`.
+2. `server/` claims an atomic `processing` lock on the active `FileRecord`, reads raw PDF bytes via the storage abstraction, and transfers them as multipart FormData over internal HTTP (`X-Internal-Service-Token`, verified with `hmac.compare_digest()`). Arbitrary filesystem paths or URLs are never accepted.
+3. `ai-service/` extracts normalized page-labeled text strictly in memory with PyMuPDF (handling corrupted, encrypted, empty, and scanned PDFs, page caps, and char caps) with **zero LLM calls** and **zero logging of resume text**.
+4. `server/` persists the result conditionally on `{ _id, roomId, isActiveResume: true }` to discard stale results if the resume was replaced mid-parse, and broadcasts status metadata only (`file:resume-updated`) over Socket.io.
+
+### 4. Consent-Gated Audio Capture & Transcription (Module 8)
 1. Both participants explicitly grant consent; `server/` persists the authoritative consent state machine.
 2. Each client captures **its own microphone track** in chunks and sends them with room/sequence metadata to `server/`.
 3. `server/` verifies live consent + membership, attributes speaker identity from the authenticated session, and forwards audio to `ai-service` via the STT provider abstraction.

@@ -48,12 +48,13 @@
 - Unique compound index: `{ roomId: 1, senderId: 1, clientMessageId: 1 }` — prevents duplicate persisted messages
 - Query index: `{ roomId: 1, createdAt: 1, _id: 1 }` — deterministic chronological history
 
-### 6. `files` (`FileRecord` — Implemented in Module 5)
+### 6. `files` (`FileRecord` — Updated in Module 6)
 - `_id`, `roomId` (ref `interviewrooms`, indexed), `uploadedBy` (ref `users`), `uploaderRole` (`interviewer` | `candidate`)
 - `purpose` (`shared` | `resume`), `originalName` (sanitized display name), `storageKey` (unique UUID key, `select: false`), `storageDriver` (`local` | `s3`, `select: false`)
 - `mimeType` (verified), `extension`, `sizeBytes`, `isActiveResume` (boolean), `uploadedAt`
+- `resumeParsing`: `{ status ('pending' | 'processing' | 'completed' | 'failed'), extractedText (select: false), pageCount, charCount, truncated, warnings[], errorCode, errorMessage, processingStartedAt, processedAt }`
 - Index: `{ roomId: 1, purpose: 1, uploadedAt: -1 }`
-- **Security invariant:** `storageKey` and `storageDriver` are never serialized to clients.
+- **Security invariants:** `storageKey`/`storageDriver` are never serialized; `extractedText` is excluded from default queries and Socket.io broadcasts, and deleted whenever the resume is replaced or removed.
 
 ### 7. `consent_records` (Module 8)
 - `_id`, `roomId` (ref `rooms`, unique per current state OR append-only `consent_events` + current summary on room)

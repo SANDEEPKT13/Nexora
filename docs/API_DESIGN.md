@@ -1,6 +1,6 @@
 # NEXORA 2.0 — API & Real-Time Contract Design
 
-> **Status:** Modules 1–5 endpoints and Socket.io events are **implemented**. Module 6+ entries remain target contracts.
+> **Status:** Modules 1–6 endpoints and Socket.io events are **implemented**. Module 7+ entries remain target contracts.
 
 ## Architectural Gateway Rule
 
@@ -45,6 +45,8 @@ Success responses return JSON resource objects or `{ data, meta }`. Error respon
 | 5 | `GET /api/rooms/:roomId/files/:fileId/download` | Room member | Stream file with `attachment`, `nosniff`, and `no-store` headers (scoped to `roomId`) |
 | 5 | `DELETE /api/rooms/:roomId/files/:fileId` | Uploader / Interviewer | Delete file record + storage object, emit `file:deleted` |
 | 5 | `PATCH /api/rooms/:roomId/preparation` | Role-scoped member | Candidate updates experience/skills/summary; interviewer updates optional `jobDescription` |
+| 6 | `POST /api/rooms/:roomId/resume/parse` | Room member | Reads active PDF bytes from storage and parses via internal FastAPI (`processing` lock + stale-result guard) |
+| 6 | `GET /api/rooms/:roomId/resume/extracted` | Room member | Returns extracted resume text, page count, warnings, and status (never broadcast via Socket.io) |
 | 7 | `POST /api/rooms/:roomId/questions/generate` | **Interviewer only** | Create async AI job for 10–15 personalized questions |
 | 7 | `GET /api/rooms/:roomId/questions` | **Interviewer only** | Retrieve generated questions |
 | 8 | `GET /api/rooms/:roomId/consent` | Room member | Read current dual-consent state |
@@ -100,7 +102,8 @@ All `/v1/*` routes require internal service authentication (header/token verifie
 | Module | Method & Path | Purpose |
 | :- | :--- | :--- |
 | 1 | `GET /health` | Service liveness check (no secrets, no external calls) |
-| 6 | `GET /v1/health/internal` | Authenticated internal connectivity check |
+| 6 | `GET /ready` | Readiness check verifying PyMuPDF availability, internal auth config, and Groq key presence |
+| 6 | `POST /v1/resumes/parse` | Authenticated (`X-Internal-Service-Token`) multipart PDF byte extraction via PyMuPDF (no paths/URLs, no LLM) |
 | 7 | `POST /v1/questions/generate` | Parse untrusted resume text + JD + experience → Pydantic-validated 10–15 questions |
 | 8 | `POST /v1/stt/transcribe-chunk` | Transcribe single participant audio chunk via `STTProvider` abstraction |
 | 9 | `POST /v1/evaluations/answer` | Run LangGraph conditional evaluation & follow-up workflow (fast model tier) |

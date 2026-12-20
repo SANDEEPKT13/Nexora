@@ -2,7 +2,7 @@
 
 AI-powered 1:1 human-to-human interview and collaboration platform with consent-gated, real-time AI assistance.
 
-> **Current Status:** **Module 5 (Secure File Sharing & Resume Uploads)** implemented — awaiting review/approval before starting Module 6 (FastAPI AI Service Foundation & Pydantic Schemas).
+> **Current Status:** **Module 6 (AI Service Integration & Resume Parsing)** implemented — awaiting review/approval before starting Module 7 (Resume Analysis & Personalized Question Generation).
 
 ## Repository Structure
 
