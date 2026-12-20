@@ -70,12 +70,14 @@ flowchart LR
 3. `server/` calls FastAPI `POST /v1/questions/generate` where direct PII is redacted, untrusted resume/JD text is XML-delimited, and a LangGraph workflow runs parallel analysis + parallel generation + deduplication + bounded conditional retry.
 4. Versioned `QuestionSet` records persist in MongoDB, automatically flip to `isStale: true` when resume or prep context changes (`prepVersion`), and broadcast strictly on `room:<roomId>:interviewer`.
 
-### 5. Consent-Gated Audio Capture & Transcription (Module 8)
-1. Both participants explicitly grant consent; `server/` persists the authoritative consent state machine.
-2. Each client captures **its own microphone track** in chunks and sends them with room/sequence metadata to `server/`.
-3. `server/` verifies live consent + membership, attributes speaker identity from the authenticated session, and forwards audio to `ai-service` via the STT provider abstraction.
-4. Segments are stored with speaker label, server-aligned/segment timestamps, and sequence ordering; duplicates and failures are handled explicitly.
-5. If either participant revokes consent, `server/` transitions consent to revoked, emits stop signals, and rejects further AI audio/evaluation requests immediately while the WebRTC call continues undisturbed.
+### 5. Consent-Gated Audio Capture & Transcription (Implemented in Module 8)
+1. **Separate explicit dual consent:** Room-specific `ConsentRecord` tracks `interviewer` and `candidate` decisions (`pending` | `granted` | `denied` | `revoked`) with policy version (`CONSENT_POLICY_VERSION`), timestamps, and append-only audit `events[]`. This is strictly separate from Module 7's `aiQuestionPermission` (resume analysis).
+2. Only when **both** participants explicitly grant consent does `overallState` transition to `active` and mint a new UUID `activeSessionId`.
+3. Each client captures **only its own WebRTC microphone track** via stop/restart `MediaRecorder` cycles (~5s independently decodable chunks), respects mute state, uses a bounded queue/backpressure with retry, and uploads to `POST /api/rooms/:roomId/transcript/chunks`.
+4. `server/` enforces rate limiting, room membership, active room status, active dual consent + matching `activeSessionId`, chunk format/size/duration limits, deduplication (`{ roomId, speakerId, chunkId }`), and per-room concurrency caps (`MAX_CONCURRENT_STT_PER_ROOM`). Speaker identity and role are derived strictly from authenticated `RoomMembership`.
+5. FastAPI (`POST /v1/stt/transcribe-chunk`) delegates to `STTProvider` (`GroqWhisperProvider`), deletes temporary audio files unconditionally in `finally:`, and never logs raw audio or transcript text.
+6. **Mid-interview revocation & race guard:** If either participant revokes consent (or the interview ends), `server/` immediately clears `activeSessionId`, calls `abortRoomSessions(roomId)` (`AbortController` cancellation), and emits `consent:updated` so clients stop recording immediately. Any in-flight STT request also rechecks `verifyActiveConsentSession(roomId, sessionId)` **after** FastAPI returns and discards late results (0 DB writes, 0 broadcasts). The normal peer-to-peer WebRTC call continues undisturbed.
+7. **External provider disclosure:** Revoking consent stops all further capture and discards late/in-flight results, and participants can delete stored transcripts via `DELETE /api/rooms/:roomId/transcript` (alongside TTL `expiresAt` retention). However, audio already transmitted to and processed by Groq cannot be retracted from the external provider.
 
 ### 4. Interviewer-Only AI Evaluation (Modules 7 & 9)
 1. Question generation and report generation use job IDs and explicit statuses (`queued` / `processing` / `completed` / `failed`) so the architecture cleanly upgrades to Redis/BullMQ later.
@@ -191,17 +193,18 @@ nexora/
 | Interviewer vs. Candidate | Backend REST middleware + separate Socket.io channels (`room:<id>` vs. `room:<id>:interviewer`) |
 | User content → LLM | Resumes, uploaded files, chat, and transcripts wrapped as untrusted data; Pydantic output validation |
 
-### Consent State Machine (Module 8)
+### Consent State Machine (Implemented in Module 8)
 ```mermaid
 stateDiagram-v2
     [*] --> Pending
-    Pending --> Active: Both participants consent
-    Pending --> Declined: Either declines
-    Active --> Revoked: Either revokes mid-interview
-    Declined --> Pending: Explicit re-request (new prompt)
+    Pending --> Active: Both participants grant consent
+    Pending --> Denied: Either participant denies
+    Active --> Revoked: Either participant revokes or interview ends
+    Denied --> Pending: Explicit re-grant
+    Revoked --> Active: Both participants explicitly grant again (new sessionId)
 ```
-- AI audio capture, STT transcription, and live evaluation run **only** when server-side state is `Active`.
-- Mid-interview revocation transitions immediately to `Revoked`, broadcasts a stop signal, rejects subsequent audio/evaluation requests, and lets the normal WebRTC interview continue undisturbed.
-- Existing transcript segments follow a clearly disclosed retention/deletion policy (finalized before Module 8).
+- AI audio capture and STT transcription run **only** when server-side `overallState === 'active'` and `activeSessionId` matches the chunk's `sessionId`.
+- Mid-interview revocation transitions immediately to `revoked`, clears `activeSessionId`, aborts in-flight HTTP STT calls, emits `consent:updated`, rejects subsequent audio requests, discards late results before persistence/broadcast, and lets the normal WebRTC interview continue undisturbed.
+- Existing transcript segments follow the configurable TTL retention policy (`TRANSCRIPT_RETENTION_DAYS`, default `30`) plus explicit participant-triggered deletion (`DELETE /api/rooms/:roomId/transcript`).
 
 > **Incremental rule:** Module 1 creates only the minimal skeleton (`config`, health endpoints, error handling, env validation, `.env.example`, `.gitignore`). Feature directories shown above are added strictly when their corresponding module starts.

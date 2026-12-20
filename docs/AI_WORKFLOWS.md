@@ -1,6 +1,6 @@
 # NEXORA 2.0 — AI Workflows & Safety Design
 
-> **Status:** **Modules 6–7** (FastAPI foundation, `LLMProvider`, PyMuPDF resume parsing, PII minimization, untrusted-data framing, and LangGraph personalized question generation) are **implemented**. Live STT and evaluation start in Modules 8–9.
+> **Status:** **Modules 6–8** (FastAPI foundation, `LLMProvider`, PyMuPDF resume parsing, LangGraph personalized question generation, dual-consent state machine, and chunked Groq Whisper live STT) are **implemented**. Live answer evaluation starts in Module 9.
 
 ## Core Design Principles
 
@@ -15,15 +15,20 @@
 
 ---
 
-## Workflow 1: Speech-to-Text Pipeline (Module 8)
+## Workflow 1: Speech-to-Text Pipeline (Implemented in Module 8)
 
-- **Provider abstraction:** `STTProvider` interface with an initial `GroqWhisperProvider` implementation and a clean path to `DeepgramStreamingProvider` (or equivalent).
-- **Speaker attribution:** Each client records **only its own microphone track**. `server/` attaches `speakerId` and `speakerRole` from the authenticated session — eliminating ML diarization complexity for 1:1 calls.
-- **Ordering & reliability:**
-  - Every chunk carries a `clientChunkId`, `sequence`, and client capture offset.
-  - Unique index `(roomId, speakerId, clientChunkId)` ensures idempotent retries without duplicate segments.
-  - Handle incomplete utterances, silence/noise chunks, and transient Groq failures explicitly (`status: "final" | "incomplete" | "failed"`).
-  - Documented risk to address in Module 8: chunk boundaries splitting mid-word (overlap window or VAD-aware chunking).
+- **Provider abstraction:** `STTProvider` ABC (`ai-service/app/providers/stt/base.py`) with `GroqWhisperProvider` (`groq_whisper.py`) and factory selection (`factory.py`), keeping a clean migration path to streaming providers (e.g., Deepgram).
+- **Audio capture & container decodability:** Each browser captures **only its own WebRTC local microphone track** using stop/restart `MediaRecorder` cycles (~5s per chunk) instead of `timeslice`, ensuring every uploaded chunk carries its own container headers and is independently decodable by Groq Whisper. Remote and screen-share audio are never recorded.
+- **Speaker attribution:** `server/` derives `speakerId`, `speakerName`, and `speakerRole` strictly from authenticated `RoomMembership` — never from client claims — eliminating ML diarization complexity for 1:1 calls.
+- **Ordering, reliability & cleanup:**
+  - Every chunk carries a `chunkId`, `sessionId`, `sequence`, and capture timestamps (`startMs`, `endMs`, `durationMs`).
+  - Unique index `{ roomId, speakerId, chunkId }` deduplicates retries **before** calling FastAPI/Groq so duplicate chunks never re-bill STT.
+  - Bounded client queue (max 4 chunks, 1 retry, backpressure) and per-room server concurrency slot (`MAX_CONCURRENT_STT_PER_ROOM`).
+  - Silence/noise artifacts are filtered and mapped explicitly (`status: "completed" | "silence" | "failed"`).
+  - FastAPI writes incoming audio to a temporary file only for the duration of the STT call and deletes it unconditionally inside `finally: os.unlink(temp_path)`. Neither raw audio bytes nor transcript text are logged.
+- **Known external-provider & chunking limitations:**
+  - Short ~5s chunking is **not** true low-latency streaming and can split words at chunk boundaries.
+  - Revoking consent immediately stops capture, aborts in-flight HTTP calls, and discards late results before persistence/broadcast, but **cannot delete audio already received and processed by Groq** under Groq's external API data-handling terms.
 
 ---
 

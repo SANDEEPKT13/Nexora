@@ -2,7 +2,7 @@
 
 AI-powered 1:1 human-to-human interview and collaboration platform with consent-gated, real-time AI assistance.
 
-> **Current Status:** **Module 7 (Personalized Interview Question Generation)** implemented — awaiting review/approval before starting Module 8 (Consent Management & Live Transcription).
+> **Current Status:** **Module 8 (Live Speech-to-Text & Consent Management)** implemented — awaiting review/approval before starting Module 9 (Live Answer Evaluation & Follow-Up Suggestions).
 
 ## Repository Structure
 

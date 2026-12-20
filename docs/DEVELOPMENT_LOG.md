@@ -213,3 +213,36 @@ Tracks architectural milestones, completed modules, decisions, and lessons learn
 - **Known Limitations:** Live Groq question generation requires setting a valid `GROQ_API_KEY` in `ai-service/.env` (automated tests verify mocked LLM orchestration deterministically). Live transcription and real-time answer evaluation are deferred to Modules 8–9.
 - **Docs Updated:** `AI_WORKFLOWS.md`, `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ARCHITECTURE.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
 - **Next Step:** Awaiting approval to plan and implement **Module 8: Consent Management and Live Transcription**.
+
+---
+
+## 2026-12-20 — Module 8: Live Speech-to-Text and Consent Management (Complete)
+
+- **Status:** Implemented and verified across Python unit/API tests, Node.js MongoDB/Socket.io integration tests (including revocation race conditions), and frontend production build. Waiting for user approval before starting Module 9.
+- **Key Engineering & Privacy Decisions:**
+  - **Dual consent strictly separate from Module 7 resume permission:** `ConsentRecord` gates live audio capture/transcription (`pending` | `active` | `denied` | `revoked`) with policy version (`CONSENT_POLICY_VERSION`), timestamps, and append-only audit trail (`events[]`), independent of `InterviewRoom.aiQuestionPermission`.
+  - **Stop/restart `MediaRecorder` per ~5s chunk:** Instead of `start(5000)` (which emits container headers only in chunk 0), stopping and restarting each ~5s cycle produces independently decodable chunks for Groq Whisper. Captures only the participant's local WebRTC microphone track (never remote or screen-share audio) and respects mute state.
+  - **Revocation race-condition defense (zero Redis/Kafka):** Each active consent session mints a UUID `activeSessionId`. Revoking consent or ending the interview immediately clears `activeSessionId`, aborts in-flight HTTP calls via `AbortController` (`abortRoomSessions`), emits `consent:updated`, and any in-flight STT request rechecks `verifyActiveConsentSession(roomId, sessionId)` **after** FastAPI returns — discarding late results before persisting or broadcasting.
+  - **Replaceable STT abstraction:** `STTProvider` ABC with `GroqWhisperProvider` (configurable model/language/timeout/retries, silence artifact filtering, unconditional `finally: os.unlink(temp_path)` cleanup, zero logging of raw audio or transcript text).
+- **AI Service (`ai-service/`):**
+  - Updated: `app/core/config.py`, `.env.example` (`STT_PROVIDER`, `GROQ_STT_MODEL`, `STT_LANGUAGE`, `STT_TIMEOUT_SECONDS`, `STT_MAX_RETRIES`, `MAX_AUDIO_CHUNK_SIZE_MB`), `app/main.py` (mounted `transcription_router`), `app/api/routes/health.py` (added `stt_provider` and `stt_model` to `/ready`).
+  - Created: `app/schemas/transcription.py`, `app/providers/stt/base.py`, `app/providers/stt/groq_whisper.py`, `app/providers/stt/factory.py`, `app/providers/stt/__init__.py`, `app/api/routes/transcription.py` (`POST /v1/stt/transcribe-chunk`), `tests/test_transcription.py`.
+- **Node.js Gateway (`server/`):**
+  - Updated: `src/config/env.js`, `.env.example` (`CONSENT_POLICY_VERSION`, `TRANSCRIPT_RETENTION_DAYS`, `MAX_AUDIO_CHUNK_MB`, `MAX_AUDIO_CHUNK_DURATION_MS`, `MAX_CONCURRENT_STT_PER_ROOM`), `src/services/aiClient/index.js` (external `AbortSignal` support + `transcribeAudioChunk`), `src/app.js` (mounted transcription router), `src/modules/rooms/rooms.controller.js` (`stopConsentSessionOnRoomEnd` + `consent:updated` on room end).
+  - Created: `src/models/consentRecord.model.js`, `src/models/transcriptSegment.model.js`, `src/modules/transcription/transcriptionControl.js`, `consent.service.js`, `transcription.service.js`, `transcription.controller.js`, `transcription.routes.js`, `tests/transcription.test.js`.
+  - Endpoints: `GET /api/rooms/:roomId/consent`, `POST /api/rooms/:roomId/consent`, `POST /api/rooms/:roomId/transcript/chunks`, `GET /api/rooms/:roomId/transcript`, `DELETE /api/rooms/:roomId/transcript`.
+  - Socket.io events (`room:<roomId>`): `consent:updated`, `transcript:segment`, `transcript:deleted`.
+- **Frontend (`client/`):**
+  - Created: `src/api/transcription.js`, `src/hooks/useAudioTranscription.js` (mic-only `MediaStream`, stop/restart ~5s `MediaRecorder`, mute pause, bounded 4-chunk queue + 1 retry + backpressure, instant stop/abort on revoke/end/unmount), `src/components/ConsentAndTranscriptPanel.jsx`.
+  - Updated: `src/pages/InterviewRoomPage.jsx` (consent/transcript loading, real-time Socket.io listeners, persistent header live/paused transcription badge, panel integration).
+- **Actual Test Results:**
+  - `ai-service/` pytest (`pytest -v`): **21 passed, 7 warnings in 2.89s** (Modules 1, 6, 7, and 8 passing). Note: 1 new benign FastAPI deprecation warning for `status.HTTP_413_REQUEST_ENTITY_TOO_LARGE` (prefer `HTTP_413_CONTENT_TOO_LARGE`).
+  - `server/` test suite (`npm test`): **38/38 passed, 0 failed, 0 warnings** (22.6s, 9 suites incl. 3 new Module 8 suites: dual consent state machine + resume-permission separation + outsider `403`, auth speaker attribution + spoof ignored + dedupe without re-calling STT + out-of-order sorting + delete, and mid-flight consent revocation discarding late result with 0 DB rows & 0 broadcasts).
+  - `client/` production build (`npm run build`): succeeded in 4.61s (`dist/index.html` `0.48 kB`, CSS `39.38 kB`, JS `404.02 kB`).
+- **Known Limitations & Privacy Disclosures:**
+  - Live Groq Whisper transcription requires a valid `GROQ_API_KEY` in `ai-service/.env` (automated tests verify mocked provider behavior deterministically).
+  - ~5s chunked transcription is not true low-latency streaming and can split words at chunk boundaries.
+  - Revoking consent immediately stops capture and discards in-flight/late results, and `DELETE /api/rooms/:roomId/transcript` removes stored MongoDB rows (TTL also expires rows after `TRANSCRIPT_RETENTION_DAYS`), but audio already sent to and processed by Groq cannot be retracted from the external provider.
+  - `.git` is not initialized yet in this repository.
+- **Docs Updated:** `AI_WORKFLOWS.md`, `ARCHITECTURE.md`, `API_DESIGN.md`, `DATABASE_DESIGN.md`, `ROADMAP.md`, `DEVELOPMENT_LOG.md`, `README.md`.
+- **Next Step:** Awaiting approval to plan and implement **Module 9: Live Answer Evaluation and Follow-Up Suggestions**.

@@ -1,6 +1,6 @@
 # NEXORA 2.0 — Database Design (Target Schema Blueprint)
 
-> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, `messages`, `files`, and `questionsets` are **implemented** (Modules 2–7). Remaining collections are planned blueprints for Modules 8–10.
+> **Status:** `users`, `refresh_tokens`, `interviewrooms`, `roommemberships`, `messages`, `files`, `questionsets`, `consentrecords`, and `transcriptsegments` are **implemented** (Modules 2–8). Remaining collections are planned blueprints for Modules 9–10.
 
 ## Design Principles
 
@@ -57,19 +57,24 @@
 - Index: `{ roomId: 1, purpose: 1, uploadedAt: -1 }`
 - **Security invariants:** `storageKey`/`storageDriver` are never serialized; `extractedText` is excluded from default queries and Socket.io broadcasts, and deleted whenever the resume is replaced or removed.
 
-### 7. `consent_records` (Module 8)
-- `_id`, `roomId` (ref `rooms`, unique per current state OR append-only `consent_events` + current summary on room)
-- `state` (`pending` | `active` | `declined` | `revoked`)
-- `participants`: per-user `{ userId, decision, updatedAt, policyVersion }`
-- `events`: append-only audit trail (`granted`, `declined`, `revoked`, `re_requested`)
-- **Invariant:** AI audio capture and evaluation require `state === "active"`.
+### 7. `consentrecords` (`ConsentRecord` — Implemented in Module 8)
+- `_id`, `roomId` (ref `interviewrooms`, unique, indexed)
+- `overallState` (`pending` | `active` | `denied` | `revoked`)
+- `activeSessionId` (UUID string when `active`, `null` otherwise)
+- `policyVersion` (e.g., `consent-v1.0`), `createdAt`, `updatedAt`
+- `interviewer`, `candidate`: `{ userId, status ('pending' | 'granted' | 'denied' | 'revoked'), updatedAt }`
+- `events[]`: append-only audit trail `{ actorId, actorRole, action ('granted' | 'denied' | 'revoked' | 'session_started' | 'session_stopped'), sessionId, policyVersion, timestamp }`
+- **Invariant:** Separate from Module 7's `aiQuestionPermission`. Audio transcription is permitted **only** when `overallState === 'active'` and `activeSessionId` matches the request's `sessionId`.
 
-### 8. `transcript_segments` (Module 8)
-- `_id`, `roomId` (ref `rooms`), `speakerId` (ref `users`), `speakerRole` (`interviewer` | `candidate`)
-- `sequence` (monotonic or per-speaker sequence), `clientChunkId` (for idempotent deduplication)
-- `text`, `startMs`, `endMs`, `status` (`final` | `incomplete` | `failed`)
-- Unique compound index: `{ roomId: 1, speakerId: 1, clientChunkId: 1 }`
-- Query index: `{ roomId: 1, startMs: 1, sequence: 1 }`
+### 8. `transcriptsegments` (`TranscriptSegment` — Implemented in Module 8)
+- `_id`, `roomId` (ref `interviewrooms`, indexed), `transcriptionSessionId` (indexed)
+- `speakerId` (ref `users`), `speakerName`, `speakerRole` (`interviewer` | `candidate`) — strictly derived from authenticated `RoomMembership`
+- `chunkId` (string, max 100), `sequence` (int ≥ 0)
+- `text` (max 10,000 chars), `startMs`, `endMs`, `durationMs`, `processedAt`
+- `status` (`completed` | `silence` | `failed`), `errorCode`, `errorMessage`
+- `expiresAt` (TTL index `{ expireAfterSeconds: 0 }`, driven by `TRANSCRIPT_RETENTION_DAYS`)
+- Unique compound index: `{ roomId: 1, speakerId: 1, chunkId: 1 }` — prevents duplicate segments on retry
+- Query index: `{ roomId: 1, startMs: 1, sequence: 1, _id: 1 }` — deterministic chronological ordering even for out-of-order STT responses
 
 ### 9. `ai_jobs` (Module 6–10)
 - `_id`, `roomId` (ref `rooms`, indexed), `requestedBy` (ref `users`)
